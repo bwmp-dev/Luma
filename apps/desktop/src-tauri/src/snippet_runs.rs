@@ -276,7 +276,11 @@ async fn run_host(
 
 fn event_error(error: &LumaError) -> (&'static str, String) {
     let category = match error.category() {
-        "auth-failed" | "authentication" | "key-unavailable" | "keystore-locked" => "auth-failed",
+        "auth-failed"
+        | "authentication"
+        | "credentials-required"
+        | "key-unavailable"
+        | "keystore-locked" => "auth-failed",
         "dns-failed" | "host-unreachable" => "host-unreachable",
         "timeout" => "timeout",
         "unsupported" | "ssh-unavailable" => "unsupported",

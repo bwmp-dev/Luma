@@ -645,7 +645,7 @@ fn display_target(config: &SshConnectionConfig) -> String {
 fn scan_auth_error(config: &SshConnectionConfig, error: LumaError) -> LumaError {
     if matches!(
         error.category(),
-        "auth-failed" | "key-unavailable" | "key-passphrase-invalid"
+        "auth-failed" | "credentials-required" | "key-unavailable" | "key-passphrase-invalid"
     ) {
         return LumaError::SshConnection {
             category: "host-key-scan-requires-auth",

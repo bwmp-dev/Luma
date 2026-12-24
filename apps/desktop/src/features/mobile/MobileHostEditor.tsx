@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Ban, Check, KeyRound, Plus, Trash2, X } from "lucide-react";
 import {
-  createHost,
+  getKeystoreStatus,
   parseLumaError,
-  updateHost,
+  saveHost,
   type AuthenticationType,
   type TransportType,
   type Host,
@@ -12,10 +12,12 @@ import {
   type HostInput,
   type Identity,
   type KeyReference,
+  type KeystoreStatus,
 } from "../../lib/hosts";
 import { useInvalidateHosts } from "../../hooks/useHosts";
 import { useMobileNavStore } from "../../stores/mobileNavStore";
 import { cn } from "../../lib/utils";
+import { KeystoreGate } from "../keystore/KeystoreGate";
 import { MobileScreen } from "./MobileScreen";
 import { MobileStackNav } from "./MobileStackNav";
 import { ChoiceRow, GroupTitle, InputRow, NavRow, RowGroup, SwitchRow } from "./MobileFormControls";
@@ -46,6 +48,8 @@ type FormState = {
   username: string;
   groupId: string;
   authenticationType: AuthenticationType;
+  /** Newly typed password; a saved one is never read back into the form. */
+  password: string;
   keyId: string;
   identityId: string;
   proxyJumpHostId: string;
@@ -63,7 +67,16 @@ type FormState = {
 };
 
 /** Sub-screens pushed over the form. */
-type SubRoute = "group" | "tags" | "identity" | "auth" | "key" | "proxy" | "startup" | "color";
+type SubRoute =
+  | "group"
+  | "tags"
+  | "identity"
+  | "auth"
+  | "key"
+  | "proxy"
+  | "startup"
+  | "color"
+  | "keystore";
 
 const TAB_COLOR_PRESETS = [
   "#4cc9f0",
@@ -78,7 +91,7 @@ const TAB_COLOR_PRESETS = [
 
 const AUTH_OPTIONS: { value: AuthenticationType; label: string; detail: string }[] = [
   { value: "key", label: "Private key", detail: "Authenticate with a stored key" },
-  { value: "password", label: "Password", detail: "Prompted in the terminal" },
+  { value: "password", label: "Password", detail: "Saved, or prompted in the terminal" },
   {
     value: "interactive",
     label: "Keyboard-interactive",
@@ -94,6 +107,7 @@ function initialState(host: Host | null, initialGroupId: string | null): FormSta
     username: host?.username ?? "",
     groupId: host?.groupId ?? initialGroupId ?? "",
     authenticationType: host?.authenticationType ?? "interactive",
+    password: "",
     keyId: host?.keyId ?? "",
     identityId: host?.identityId ?? "",
     proxyJumpHostId: host?.proxyJumpHostId ?? "",
@@ -169,6 +183,9 @@ function validate(state: FormState): FieldErrors {
     if (/\s/.test(username)) errors.username = "Username cannot contain whitespace.";
     else if (username.startsWith("-")) errors.username = "Username cannot start with '-'.";
   }
+  if (typedPassword(state) && !username) {
+    errors.username = "Enter the username this password belongs to.";
+  }
 
   const port = Number(state.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -179,6 +196,11 @@ function validate(state: FormState): FieldErrors {
     errors.keyId = "Select a key for key authentication.";
   }
   return errors;
+}
+
+/** The password to save, or empty when the form's credentials do not use one. */
+function typedPassword(state: FormState): string {
+  return state.identityId || state.authenticationType === "key" ? "" : state.password;
 }
 
 function toInput(state: FormState): HostInput {
@@ -245,6 +267,9 @@ export function MobileHostEditor({
   const [state, setState] = useState<FormState>(() => initialState(host, initialGroupId));
   const [showErrors, setShowErrors] = useState(false);
   const [sub, setSub] = useState<SubRoute[]>([]);
+  const [keystoreStatus, setKeystoreStatus] = useState<KeystoreStatus | null>(null);
+  const patch = (partial: Partial<FormState>) =>
+    setState((previous) => ({ ...previous, ...partial }));
 
   // Re-seed whenever the sheet opens for a different host, and land on the form
   // rather than wherever the last edit left the sub-stack.
@@ -284,22 +309,27 @@ export function MobileHostEditor({
   const hasErrors = Object.keys(errors).length > 0;
 
   const save = useMutation({
-    mutationFn: (input: HostInput) => (host ? updateHost(host.id, input) : createHost(input)),
+    mutationFn: (input: HostInput) => saveHost(host?.id ?? null, input, typedPassword(state)),
     onSuccess: () => {
       invalidate();
+      patch({ password: "" });
       onOpenChange(false);
+    },
+    // Mobile seals passwords in the keystore, which may be locked or not set up
+    // yet. Ask for it here rather than sending the user away from the form.
+    onError: async (error) => {
+      if (parseLumaError(error).category !== "keystore-locked") return;
+      setKeystoreStatus(await getKeystoreStatus());
+      setSub(["keystore"]);
     },
   });
 
   if (!open) return null;
 
-  const patch = (partial: Partial<FormState>) =>
-    setState((previous) => ({ ...previous, ...partial }));
-
   const submit = () => {
     setShowErrors(true);
     if (hasErrors) return;
-    save.mutate(host ? toInput(state) : { ...toInput(state), vaultId });
+    save.mutate({ ...toInput(state), vaultId: host?.vaultId ?? vaultId });
   };
 
   const backendError = save.isError ? parseLumaError(save.error) : null;
@@ -393,7 +423,7 @@ export function MobileHostEditor({
               ? `Using the ${identity?.name ?? "selected"} identity for the username and secret.`
               : state.authenticationType === "key"
                 ? undefined
-                : "You will be prompted for the password in the terminal. Luma does not store SSH passwords."
+                : "The password is saved as an identity in your keychain. Leave it blank to be asked in the terminal; SFTP and port forwarding need a saved password."
           }
         >
           <NavRow
@@ -419,6 +449,15 @@ export function MobileHostEditor({
                 AUTH_OPTIONS.find((option) => option.value === state.authenticationType)?.label
               }
               onSelect={() => push("auth")}
+            />
+          )}
+          {!usesIdentity && state.authenticationType !== "key" && (
+            <InputRow
+              label="Password"
+              type="password"
+              value={state.password}
+              onChange={(password) => patch({ password })}
+              hint={state.password ? undefined : "Optional"}
             />
           )}
           {!usesIdentity && state.authenticationType === "key" && (
@@ -631,6 +670,21 @@ export function MobileHostEditor({
                 mono
               />
             </RowGroup>
+          </PickerScreen>
+        );
+
+      case "keystore":
+        return (
+          <PickerScreen title="Keystore" onBack={pop}>
+            {keystoreStatus && (
+              <KeystoreGate
+                status={keystoreStatus}
+                onReady={() => {
+                  pop();
+                  submit();
+                }}
+              />
+            )}
           </PickerScreen>
         );
 

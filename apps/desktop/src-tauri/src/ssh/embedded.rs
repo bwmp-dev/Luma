@@ -1247,6 +1247,8 @@ mod tests {
 
     const TEST_USERNAME: &str = "luma-test";
     const TEST_INTERACTIVE_USERNAME: &str = "luma-interactive";
+    /// Offers only keyboard-interactive, and asks for the password through it.
+    const TEST_PAM_USERNAME: &str = "luma-pam";
     const TEST_PASSWORD: &str = "correct horse battery staple";
 
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1277,6 +1279,21 @@ mod tests {
             Ok(Some("Authorized test users only\r\n".into()))
         }
 
+        async fn auth_none(
+            &mut self,
+            user: &str,
+        ) -> std::result::Result<server::Auth, Self::Error> {
+            if user != TEST_PAM_USERNAME {
+                return Ok(server::Auth::reject());
+            }
+            Ok(server::Auth::Reject {
+                proceed_with_methods: Some(russh::MethodSet::from(
+                    &[russh::MethodKind::KeyboardInteractive][..],
+                )),
+                partial_success: false,
+            })
+        }
+
         async fn auth_password(
             &mut self,
             user: &str,
@@ -1295,10 +1312,20 @@ mod tests {
             _submethods: &str,
             response: Option<server::Response<'a>>,
         ) -> std::result::Result<server::Auth, Self::Error> {
-            if user != TEST_INTERACTIVE_USERNAME {
+            if user != TEST_INTERACTIVE_USERNAME && user != TEST_PAM_USERNAME {
                 return Ok(server::Auth::reject());
             }
             let Some(mut response) = response else {
+                if user == TEST_PAM_USERNAME {
+                    return Ok(server::Auth::Partial {
+                        name: std::borrow::Cow::Borrowed(""),
+                        instructions: std::borrow::Cow::Borrowed(""),
+                        prompts: std::borrow::Cow::Borrowed(&[(
+                            std::borrow::Cow::Borrowed("Password: "),
+                            false,
+                        )]),
+                    });
+                }
                 return Ok(server::Auth::Partial {
                     name: std::borrow::Cow::Borrowed("Test challenge"),
                     instructions: std::borrow::Cow::Borrowed("Enter the interactive secret"),
@@ -1807,6 +1834,53 @@ mod tests {
         failure_config.password = Some(Arc::new(zeroize::Zeroizing::new("wrong password".into())));
         let error = expect_connect_error(authenticated_handle(&failure_config).await);
         assert_eq!(error.category(), "auth-failed");
+
+        server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn saved_password_answers_keyboard_interactive_only_servers() {
+        let files = TestFiles::new();
+        let host_key = as_russh_private_key(&generate_ed25519_key());
+        let server = TestSshServer::start(0, host_key, None).await;
+        let known_hosts = files.path("known_hosts");
+        write_known_host(&known_hosts, server.address, &server.host_key);
+        let mut config = test_config(server.address, known_hosts);
+        config.username = Some(TEST_PAM_USERNAME.into());
+
+        let handle = authenticated_handle(&config).await.unwrap();
+        disconnect_handle(&handle).await;
+
+        let mut wrong = config.clone();
+        wrong.password = Some(Arc::new(zeroize::Zeroizing::new("wrong password".into())));
+        let error = expect_connect_error(authenticated_handle(&wrong).await);
+        assert_eq!(error.category(), "auth-failed");
+
+        let mut unsaved = config.clone();
+        unsaved.password = None;
+        unsaved.authentication_type = "interactive".into();
+        let error = expect_connect_error(authenticated_handle(&unsaved).await);
+        assert_eq!(error.category(), "credentials-required");
+
+        let manager = EmbeddedSshManager::default();
+        let (data_tx, _data_rx) = mpsc::unbounded_channel();
+        let (control_tx, mut control_rx) = mpsc::unbounded_channel();
+        let session_id = manager
+            .connect(
+                config,
+                80,
+                24,
+                test_sink(data_tx, control_tx),
+                Box::new(|_| {}),
+                None,
+            )
+            .await
+            .unwrap();
+        let first = tokio::time::timeout(Duration::from_secs(2), control_rx.recv())
+            .await
+            .unwrap();
+        assert_eq!(first, Some(SshControl::Authenticated));
+        assert!(manager.disconnect(&session_id).unwrap());
 
         server.stop().await;
     }

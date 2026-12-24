@@ -239,7 +239,7 @@ where
     E: Executor<'e, Database = Sqlite>,
 {
     let key = state.key.lock().unwrap().ok_or_else(|| {
-        LumaError::InvalidInput("keystore is locked; unlock it before saving secrets".into())
+        LumaError::KeystoreLocked("keystore is locked; unlock it before saving secrets".into())
     })?;
     let (nonce, ciphertext) = encrypt(&key, value.as_bytes())?;
     sqlx::query("INSERT INTO keystore_secrets(owner_type,owner_id,secret_type,nonce,ciphertext) VALUES(?1,?2,?3,?4,?5) ON CONFLICT(owner_type,owner_id,secret_type) DO UPDATE SET nonce=excluded.nonce,ciphertext=excluded.ciphertext").bind(owner).bind(id).bind(kind).bind(nonce).bind(ciphertext).execute(executor).await?;
@@ -253,7 +253,7 @@ pub async fn load(
     kind: &str,
 ) -> Result<Option<String>> {
     let key = state.key.lock().unwrap().ok_or_else(|| {
-        LumaError::InvalidInput("keystore is locked; unlock it before viewing secrets".into())
+        LumaError::KeystoreLocked("keystore is locked; unlock it before viewing secrets".into())
     })?;
     let row = sqlx::query("SELECT nonce,ciphertext FROM keystore_secrets WHERE owner_type=?1 AND owner_id=?2 AND secret_type=?3")
         .bind(owner).bind(id).bind(kind).fetch_optional(pool).await?;

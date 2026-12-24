@@ -36,8 +36,8 @@ export function KeystoreGate({ status, onReady }: { status: KeystoreStatus; onRe
         </h1>
         <p className="mt-1 text-sm text-muted">
           {status.configured
-            ? "Enter your master password to access encrypted keys."
-            : "Your private keys and passphrases will be encrypted on this device."}
+            ? "Enter your master password to access encrypted keys and passwords."
+            : "Your private keys, passphrases, and passwords will be encrypted on this device."}
         </p>
         <label className="mt-5 block text-xs text-muted">
           Master password

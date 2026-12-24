@@ -11,6 +11,8 @@ const MESSAGES: Record<string, string> = {
   "host-key-rejected":
     "The host key was rejected, so the server could not be verified. Confirm the fingerprint out-of-band before trusting it.",
   "auth-failed": "Authentication failed. Check the username, key reference, or password.",
+  "credentials-required":
+    "No password is saved for this host, and this connection can't ask for one. Edit the host to save its password, then try again.",
   "connection-lost":
     "The connection to the server was lost. This is usually a network drop or the remote closing the session.",
   "dns-failed":
@@ -26,7 +28,7 @@ const MESSAGES: Record<string, string> = {
   // Reached when a restored session's key or identity password lives in the
   // keystore and it is still locked — common right after launch.
   "keystore-locked":
-    "This host's key is in the encrypted keystore, which is locked. Unlock it from the Keys screen, then reconnect.",
+    "This host's credentials are in the encrypted keystore, which is locked. Unlock it from the Keys screen, then reconnect.",
   "host-key-scan-failed":
     "Luma could not scan the server's host key. Check the address, port, jump-host credentials, and network, then try again.",
   "host-key-file-invalid":
@@ -52,6 +54,8 @@ export function sshCategoryLabel(category: string): string {
       return "Host key rejected";
     case "auth-failed":
       return "Authentication failed";
+    case "credentials-required":
+      return "Password needed";
     case "connection-lost":
       return "Connection lost";
     case "dns-failed":

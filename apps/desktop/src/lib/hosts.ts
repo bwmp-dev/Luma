@@ -249,6 +249,37 @@ export function updateHost(id: string, input: HostInput): Promise<Host> {
   return invoke<Host>("host_update", { id, input });
 }
 
+/** Create or update a host. A password never goes on the host record: it is
+ * sealed in a new identity that the host then uses. */
+export async function saveHost(
+  id: string | null,
+  input: HostInput,
+  password: string,
+): Promise<Host> {
+  const write = (value: HostInput) => (id ? updateHost(id, value) : createHost(value));
+  if (!password) return write(input);
+  const identity = await createIdentity({
+    vaultId: input.vaultId,
+    name: input.name,
+    username: input.username ?? "",
+    keyId: null,
+    password,
+  });
+  try {
+    return await write({
+      ...input,
+      username: null,
+      authenticationType: "interactive",
+      identityId: identity.id,
+    });
+  } catch (error) {
+    await deleteIdentity(identity.id).catch((cleanupError: unknown) =>
+      console.error("could not remove the identity of an unsaved host", cleanupError),
+    );
+    throw error;
+  }
+}
+
 export function deleteHost(id: string): Promise<void> {
   return invoke<void>("host_delete", { id });
 }

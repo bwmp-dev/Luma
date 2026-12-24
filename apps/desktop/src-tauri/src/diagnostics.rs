@@ -282,6 +282,7 @@ fn safe_category(category: &str) -> &'static str {
         "sync-passphrase-required" => "sync-passphrase-required",
         "auth-failed" => "auth-failed",
         "connection-lost" => "connection-lost",
+        "credentials-required" => "credentials-required",
         "dns-failed" => "dns-failed",
         "host-key-changed" => "host-key-changed",
         "host-key-file-invalid" => "host-key-file-invalid",

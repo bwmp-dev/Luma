@@ -9,6 +9,7 @@ import {
   FolderOpen,
   KeyRound,
   LockKeyhole,
+  RectangleEllipsis,
   Server,
   SquareTerminal,
   Tag,
@@ -20,11 +21,10 @@ import { InspectorShell } from "../../components/InspectorShell";
 import { DistroIcon } from "../../components/DistroIcon";
 import { cn } from "../../lib/utils";
 import {
-  createHost,
   groupInheritedDefaults,
   inheritedGroupId,
   parseLumaError,
-  updateHost,
+  saveHost,
   type AuthenticationType,
   type Host,
   type HostFieldOrigins,
@@ -49,6 +49,8 @@ type FormState = {
   username: string;
   groupId: string;
   authenticationType: AuthenticationType;
+  /** Newly typed password; a saved one is never read back into the form. */
+  password: string;
   keyId: string;
   identityId: string;
   proxyJumpHostId: string;
@@ -72,6 +74,7 @@ function initialState(host: Host | null, initialGroupId: string | null = null): 
     username: host?.username ?? "",
     groupId: host?.groupId ?? initialGroupId ?? "",
     authenticationType: host?.authenticationType ?? "interactive",
+    password: "",
     keyId: host?.keyId ?? "",
     identityId: host?.identityId ?? "",
     proxyJumpHostId: host?.proxyJumpHostId ?? "",
@@ -91,7 +94,7 @@ function initialState(host: Host | null, initialGroupId: string | null = null): 
 
 const AUTH_OPTIONS: { value: AuthenticationType; label: string }[] = [
   { value: "key", label: "Private key" },
-  { value: "password", label: "Password (interactive)" },
+  { value: "password", label: "Password" },
   { value: "interactive", label: "Keyboard-interactive" },
 ];
 
@@ -162,6 +165,9 @@ function validate(state: FormState): FieldErrors {
     if (/\s/.test(username)) errors.username = "Username cannot contain whitespace.";
     else if (username.startsWith("-")) errors.username = "Username cannot start with '-'.";
   }
+  if (typedPassword(state) && !username) {
+    errors.username = "Enter the username this password belongs to.";
+  }
 
   const port = Number(state.port);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -189,6 +195,11 @@ function validate(state: FormState): FieldErrors {
     }
   }
   return errors;
+}
+
+/** The password to save, or empty when the form's credentials do not use one. */
+function typedPassword(state: FormState): string {
+  return state.identityId || state.authenticationType === "key" ? "" : state.password;
 }
 
 function toInput(state: FormState): HostInput {
@@ -283,6 +294,7 @@ function FieldMessages({
 function IconInput({
   label,
   icon: Icon,
+  type = "text",
   value,
   onChange,
   placeholder,
@@ -292,6 +304,7 @@ function IconInput({
 }: {
   label: string;
   icon?: LucideIcon;
+  type?: "text" | "password";
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -307,6 +320,8 @@ function IconInput({
         <input
           id={id}
           aria-label={label}
+          type={type}
+          autoComplete={type === "password" ? "new-password" : undefined}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder ?? label}
@@ -498,9 +513,10 @@ export function HostEditorDialog({
 
   const save = useMutation({
     mutationFn: ({ input }: { input: HostInput; connect: boolean }) =>
-      host ? updateHost(host.id, input) : createHost(input),
+      saveHost(host?.id ?? null, input, typedPassword(state)),
     onSuccess: (saved, { connect }) => {
       invalidate();
+      patch({ password: "" });
       onOpenChange(false);
       if (connect) onConnect(saved);
     },
@@ -522,7 +538,7 @@ export function HostEditorDialog({
       });
       return;
     }
-    const input = host ? toInput(state) : { ...toInput(state), vaultId };
+    const input = { ...toInput(state), vaultId: host?.vaultId ?? vaultId };
     save.mutate({ input, connect });
   };
 
@@ -716,10 +732,20 @@ export function HostEditorDialog({
                   )}
                   {(state.authenticationType === "password" ||
                     state.authenticationType === "interactive") && (
-                    <p className="text-xs text-muted">
-                      You will be prompted for the password in the terminal. Luma does not store SSH
-                      passwords.
-                    </p>
+                    <IconInput
+                      label="Password"
+                      icon={RectangleEllipsis}
+                      type="password"
+                      value={state.password}
+                      onChange={(v) => patch({ password: v })}
+                      placeholder="Password (optional)"
+                      hint={
+                        <p className="text-xs text-muted">
+                          Saved as an identity in your keychain. Leave blank to be asked in the
+                          terminal; SFTP and port forwarding need a saved password.
+                        </p>
+                      }
+                    />
                   )}
                 </>
               )}

@@ -3,7 +3,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use russh::client::{AuthResult, Handle, KeyboardInteractiveAuthResponse};
+use russh::client::{AuthResult, Handle, KeyboardInteractiveAuthResponse, Prompt};
 use russh::keys::{load_secret_key, PrivateKey, PrivateKeyWithHashAlg};
 use russh::{MethodKind, MethodSet};
 use tokio::sync::mpsc;
@@ -186,6 +186,22 @@ async fn prompt(
 
 fn method_available(methods: &MethodSet, method: MethodKind) -> bool {
     methods.contains(&method)
+}
+
+/// Whether a keyboard-interactive round is the account password under another
+/// name, as PAM servers that disable the `password` method ask for it. One-time
+/// codes are hidden prompts too, and some call themselves passwords, so a saved
+/// password must not be spent on those.
+fn is_account_password_prompt(prompts: &[Prompt]) -> bool {
+    let [prompt] = prompts else {
+        return false;
+    };
+    let text = prompt.prompt.to_lowercase();
+    !prompt.echo
+        && text.contains("passwor")
+        && !["one-time", "one time", "otp"]
+            .iter()
+            .any(|marker| text.contains(marker))
 }
 
 fn auth_failure(result: AuthResult) -> Option<MethodSet> {
@@ -412,15 +428,16 @@ async fn authenticate_keyboard_interactive(
     handle: &mut Handle<Client>,
     username: &str,
     target: &str,
+    mut saved_password: Option<&str>,
     driver: &mut AuthDriver,
     sink: &SharedSessionCallback,
-    timeouts: EmbeddedSshTimeouts,
-    method_attempts: &mut usize,
+    budget: &mut AuthenticationBudget,
 ) -> std::result::Result<std::result::Result<(), MethodSet>, AuthAbort> {
-    if *method_attempts >= MAX_AUTH_METHOD_ATTEMPTS {
+    if budget.method_attempts >= MAX_AUTH_METHOD_ATTEMPTS {
         return Ok(Err(MethodSet::empty()));
     }
-    *method_attempts += 1;
+    budget.method_attempts += 1;
+    let timeouts = budget.timeouts;
     let mut response = driver
         .operation(
             timeouts.authentication,
@@ -446,6 +463,23 @@ async fn authenticate_keyboard_interactive(
                     emit_text(sink, &format!("{instructions}\r\n"));
                 }
                 let mut answers = Vec::with_capacity(prompts.len());
+                let saved_answer = if is_account_password_prompt(&prompts) {
+                    saved_password.take()
+                } else {
+                    None
+                };
+                if let Some(password) = saved_answer {
+                    response = driver
+                        .operation(
+                            timeouts.authentication,
+                            "SSH keyboard-interactive authentication timed out",
+                            handle.authenticate_keyboard_interactive_respond(vec![
+                                password.to_string()
+                            ]),
+                        )
+                        .await?;
+                    continue;
+                }
                 for server_prompt in prompts {
                     let answer = prompt(
                         driver,
@@ -539,10 +573,10 @@ pub(super) async fn authenticate_with_prompts(
             handle,
             username,
             &target,
+            None,
             driver,
             sink,
-            budget.timeouts,
-            &mut budget.method_attempts,
+            &mut budget,
         )
         .await?
         {
@@ -551,6 +585,14 @@ pub(super) async fn authenticate_with_prompts(
         }
     }
 
+    // A password the server already turned down is not worth a second attempt.
+    let unspent_password = if method_available(&remaining_methods, MethodKind::Password) {
+        None
+    } else if authentication_type == "key" {
+        config.fallback_password.as_deref()
+    } else {
+        config.password.as_deref()
+    };
     if authenticate_password_with_prompts(
         handle,
         config,
@@ -570,10 +612,10 @@ pub(super) async fn authenticate_with_prompts(
             handle,
             username,
             &target,
+            unspent_password.map(|value| value.as_str()),
             driver,
             sink,
-            budget.timeouts,
-            &mut budget.method_attempts,
+            &mut budget,
         )
         .await?
         {
@@ -585,6 +627,74 @@ pub(super) async fn authenticate_with_prompts(
         category: "auth-failed",
         message: "SSH authentication failed".into(),
     }))
+}
+
+async fn authenticate_saved_password<H>(
+    handle: &mut Handle<H>,
+    username: &str,
+    password: &str,
+    methods: &MethodSet,
+    timeouts: EmbeddedSshTimeouts,
+) -> Result<bool>
+where
+    H: russh::client::Handler<Error = russh::Error>,
+{
+    if method_available(methods, MethodKind::Password) {
+        let result = tokio::time::timeout(
+            timeouts.authentication,
+            handle.authenticate_password(username, password),
+        )
+        .await
+        .map_err(|_| LumaError::SshConnection {
+            category: "timeout",
+            message: "SSH password authentication timed out".into(),
+        })?
+        .map_err(super::embedded::connect_error)?;
+        return Ok(result.success());
+    }
+    if !method_available(methods, MethodKind::KeyboardInteractive) {
+        return Ok(false);
+    }
+
+    let timed_out = |_| LumaError::SshConnection {
+        category: "timeout",
+        message: "SSH keyboard-interactive authentication timed out".into(),
+    };
+    let mut response = tokio::time::timeout(
+        timeouts.authentication,
+        handle.authenticate_keyboard_interactive_start(username, None),
+    )
+    .await
+    .map_err(timed_out)?
+    .map_err(super::embedded::connect_error)?;
+    let mut password = Some(password);
+    for _ in 0..MAX_KEYBOARD_INTERACTIVE_ROUNDS {
+        let answers = match response {
+            KeyboardInteractiveAuthResponse::Success => return Ok(true),
+            KeyboardInteractiveAuthResponse::Failure { .. } => return Ok(false),
+            // PAM may send rounds that only carry a message.
+            KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } if prompts.is_empty() => {
+                Vec::new()
+            }
+            KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                if !is_account_password_prompt(&prompts) {
+                    return Ok(false);
+                }
+                let Some(password) = password.take() else {
+                    return Ok(false);
+                };
+                vec![password.to_string()]
+            }
+        };
+        response = tokio::time::timeout(
+            timeouts.authentication,
+            handle.authenticate_keyboard_interactive_respond(answers),
+        )
+        .await
+        .map_err(timed_out)?
+        .map_err(super::embedded::connect_error)?;
+    }
+    Ok(false)
 }
 
 pub(super) async fn authenticate_without_prompts<H>(
@@ -606,9 +716,9 @@ where
             message: "SSH authentication negotiation timed out".into(),
         })?
         .map_err(super::embedded::connect_error)?;
-    if auth_failure(none).is_none() {
+    let Some(methods) = auth_failure(none) else {
         return Ok(());
-    }
+    };
     let authentication_type = authentication_type(config);
 
     if authentication_type == "key" {
@@ -688,36 +798,22 @@ where
             Some(methods) => methods,
         };
         if let Some(password) = config.fallback_password.as_deref() {
-            if method_available(&remaining_methods, MethodKind::Password) {
-                let result = tokio::time::timeout(
-                    timeouts.authentication,
-                    handle.authenticate_password(username, password.as_str()),
-                )
-                .await
-                .map_err(|_| LumaError::SshConnection {
-                    category: "timeout",
-                    message: "SSH fallback password authentication timed out".into(),
-                })?
-                .map_err(super::embedded::connect_error)?;
-                if result.success() {
-                    return Ok(());
-                }
+            if authenticate_saved_password(handle, username, password, &remaining_methods, timeouts)
+                .await?
+            {
+                return Ok(());
             }
         }
     } else if let Some(password) = config.password.as_deref() {
-        let result = tokio::time::timeout(
-            timeouts.authentication,
-            handle.authenticate_password(username, password.as_str()),
-        )
-        .await
-        .map_err(|_| LumaError::SshConnection {
-            category: "timeout",
-            message: "SSH password authentication timed out".into(),
-        })?
-        .map_err(super::embedded::connect_error)?;
-        if result.success() {
+        if authenticate_saved_password(handle, username, password, &methods, timeouts).await? {
             return Ok(());
         }
+    } else {
+        return Err(LumaError::SshConnection {
+            category: "credentials-required",
+            message: "This connection cannot ask for a password and none is saved for the host"
+                .into(),
+        });
     }
 
     Err(LumaError::SshConnection {
@@ -741,6 +837,33 @@ mod tests {
         let mut key = russh::keys::PublicKey::from_openssh(line).expect("parse key");
         key.set_comment(comment);
         key
+    }
+
+    #[test]
+    fn saved_password_only_answers_account_password_prompts() {
+        let prompt = |text: &str, echo| Prompt {
+            prompt: text.into(),
+            echo,
+        };
+        for text in ["Password: ", "(alice@host) Password:", "Passwort: "] {
+            assert!(is_account_password_prompt(&[prompt(text, false)]), "{text}");
+        }
+        for text in [
+            "Verification code:",
+            "One-time password (OATH) for `alice': ",
+            "OTP password:",
+        ] {
+            assert!(
+                !is_account_password_prompt(&[prompt(text, false)]),
+                "{text}"
+            );
+        }
+        assert!(!is_account_password_prompt(&[prompt("Password:", true)]));
+        assert!(!is_account_password_prompt(&[
+            prompt("Password:", false),
+            prompt("Verification code:", false),
+        ]));
+        assert!(!is_account_password_prompt(&[]));
     }
 
     #[test]
