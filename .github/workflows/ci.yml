@@ -57,7 +57,7 @@ jobs:
           - platform: windows
             os: blacksmith-4vcpu-windows-2025
           - platform: macos
-            os: macos-latest
+            os: blacksmith-6vcpu-macos-latest
           - platform: linux
             os: blacksmith-4vcpu-ubuntu-2204
     runs-on: ${{ matrix.os }}
