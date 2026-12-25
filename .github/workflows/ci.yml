@@ -49,10 +49,12 @@ jobs:
         run: pnpm workspace:test
 
   rust:
-    name: Rust (${{ matrix.platform }})
+    name: Rust ${{ matrix.check }} (${{ matrix.platform }})
     strategy:
       fail-fast: false
       matrix:
+        platform: [windows, macos, linux]
+        check: [clippy, tests]
         include:
           - platform: windows
             os: blacksmith-4vcpu-windows-2025
@@ -61,6 +63,9 @@ jobs:
           - platform: linux
             os: blacksmith-4vcpu-ubuntu-2204
     runs-on: ${{ matrix.os }}
+    env:
+      # Nothing in CI attaches a debugger, and panics keep their file and line.
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
 
@@ -77,14 +82,16 @@ jobs:
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: apps/desktop/src-tauri
-          shared-key: desktop-${{ matrix.platform }}
+          shared-key: desktop-${{ matrix.platform }}-${{ matrix.check }}
 
       - name: Rustfmt
-        if: matrix.platform == 'linux'
+        if: matrix.platform == 'linux' && matrix.check == 'clippy'
         run: cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml --check
 
       - name: Clippy
+        if: matrix.check == 'clippy'
         run: cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Rust tests
+        if: matrix.check == 'tests'
         run: cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
