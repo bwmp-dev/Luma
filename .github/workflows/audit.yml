@@ -26,18 +26,14 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: apps/desktop/src-tauri
-          cache-all-crates: true
-
       - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+        uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+        with:
+          tool: cargo-audit
+          fallback: none
 
       - name: Audit Rust dependencies
-        run: cargo audit --file apps/desktop/src-tauri/Cargo.lock
+        run: cargo-audit audit --file apps/desktop/src-tauri/Cargo.lock
 
       - name: Audit frontend dependencies
         run: pnpm audit --audit-level=high
