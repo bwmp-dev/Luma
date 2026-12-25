@@ -134,12 +134,15 @@ windows-sys = { version = "0.59", features = [
 [profile.release.build-override]
 strip = "none"
 
-# Unoptimized bignum and hashing code makes one RSA-4096 key generation take
-# over a minute, which dominates the test suite. These crates rarely change, so
+# Unoptimized bignum and key-derivation code makes single RSA and scrypt tests
+# take up to a minute, which dominates the test suite. These crates rarely change, so
 # optimizing them costs one slightly longer cold build.
 [profile.dev.package]
 argon2.opt-level = 3
 blake2.opt-level = 3
 num-bigint-dig.opt-level = 3
+pbkdf2.opt-level = 3
 rsa.opt-level = 3
+salsa20.opt-level = 3
+scrypt.opt-level = 3
 sha2.opt-level = 3
