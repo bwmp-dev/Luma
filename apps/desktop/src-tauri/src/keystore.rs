@@ -1,4 +1,5 @@
 use crate::errors::{LumaError, Result};
+use crate::random::os_rng;
 use argon2::Argon2;
 use chacha20poly1305::{
     aead::{Aead, KeyInit},
@@ -6,7 +7,7 @@ use chacha20poly1305::{
 };
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use keyring::Entry;
-use rand::{rngs::OsRng, RngCore};
+use rand::Rng;
 use serde::Serialize;
 use sqlx::{Executor, Row, Sqlite, SqlitePool};
 use std::path::Path;
@@ -59,7 +60,7 @@ fn derive(password: &str, salt: &[u8]) -> Result<[u8; 32]> {
 }
 fn encrypt(key: &[u8; 32], value: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     let mut nonce = [0; 24];
-    OsRng.fill_bytes(&mut nonce);
+    os_rng().fill_bytes(&mut nonce);
     let cipher = XChaCha20Poly1305::new(key.into());
     let value = cipher
         .encrypt(XNonce::from_slice(&nonce), value)
@@ -157,7 +158,7 @@ pub async fn setup(
         ));
     }
     let mut salt = [0; 16];
-    OsRng.fill_bytes(&mut salt);
+    os_rng().fill_bytes(&mut salt);
     let key = derive(password, &salt)?;
     // Stored verifier plaintext; unchanged so existing databases still unlock.
     let (nonce, ciphertext) = encrypt(&key, b"luma-vault-v1")?;

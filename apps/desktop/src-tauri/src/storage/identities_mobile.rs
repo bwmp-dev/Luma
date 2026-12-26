@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, SqlitePool};
 use zeroize::Zeroizing;
 
 use crate::errors::{LumaError, Result};
@@ -75,13 +75,19 @@ pub async fn list(pool: &SqlitePool, vault_id: Option<&str>) -> Result<Vec<Ident
         "SELECT {IDENTITY_COLUMNS} FROM identities \
          WHERE (?1 IS NULL OR vault_id = ?1) ORDER BY name COLLATE NOCASE"
     );
-    let rows = sqlx::query(&query).bind(vault_id).fetch_all(pool).await?;
+    let rows = sqlx::query(AssertSqlSafe(query))
+        .bind(vault_id)
+        .fetch_all(pool)
+        .await?;
     Ok(rows.iter().map(row).collect())
 }
 
 pub async fn get(pool: &SqlitePool, id: &str) -> Result<Option<Identity>> {
     let query = format!("SELECT {IDENTITY_COLUMNS} FROM identities WHERE id=?1");
-    let value = sqlx::query(&query).bind(id).fetch_optional(pool).await?;
+    let value = sqlx::query(AssertSqlSafe(query))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
     Ok(value.as_ref().map(row))
 }
 

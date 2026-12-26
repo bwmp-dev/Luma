@@ -6,14 +6,17 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use russh::client;
-use russh::keys::PublicKey;
+use russh::keys::{PublicKey, PublicKeyOrCertificate};
 use russh::{ChannelMsg, Pty};
 use tokio::sync::{mpsc, oneshot};
 
 use super::embedded_auth::{
     authenticate_with_prompts, authenticate_without_prompts, AuthAbort, AuthDriver,
 };
-use super::{ExitCallback, SessionCallback, SshConnectionConfig, SshControl, SshEvent, SshExit};
+use super::{
+    is_trusted_key, ExitCallback, SessionCallback, SshConnectionConfig, SshControl, SshEvent,
+    SshExit,
+};
 use crate::errors::{LumaError, Result};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use crate::session_logging::{SessionLogManager, SessionLogMode, SessionLogStatus};
@@ -176,9 +179,15 @@ impl client::Handler for Client {
 
     async fn check_server_key(
         &mut self,
-        key: &PublicKey,
+        key: &PublicKeyOrCertificate,
     ) -> std::result::Result<bool, Self::Error> {
-        let trusted = self.trusted_keys.iter().any(|candidate| candidate == key);
+        // Host certificates are never offered, so one here is not trusted.
+        let trusted = match key {
+            PublicKeyOrCertificate::PublicKey { key, .. } => {
+                is_trusted_key(&self.trusted_keys, key)
+            }
+            PublicKeyOrCertificate::Certificate(_) => false,
+        };
         if !trusted {
             self.key_mismatch.store(true, Ordering::Release);
         }
@@ -972,12 +981,11 @@ where
         });
     }
     let key_mismatch = Arc::new(AtomicBool::new(false));
-    let client_config = Arc::new(client::Config {
-        inactivity_timeout: Some(Duration::from_secs(30)),
-        keepalive_interval: Some(Duration::from_secs(15)),
-        keepalive_max: 3,
-        ..Default::default()
-    });
+    let mut client_config = super::client_config();
+    client_config.inactivity_timeout = Some(Duration::from_secs(30));
+    client_config.keepalive_interval = Some(Duration::from_secs(15));
+    client_config.keepalive_max = 3;
+    let client_config = Arc::new(client_config);
     let handle = tokio::time::timeout(
         timeouts.connect,
         client::connect_stream(
@@ -1238,7 +1246,7 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    use rand::rngs::OsRng;
+    use crate::random::os_rng;
     use russh::server::{self, Msg, Session};
     use russh::{Channel, ChannelId, Disconnect};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1347,9 +1355,9 @@ mod tests {
         async fn auth_publickey(
             &mut self,
             user: &str,
-            public_key: &russh::keys::PublicKey,
+            key: server::VerifiedPublicKey<'_>,
         ) -> std::result::Result<server::Auth, Self::Error> {
-            let offered = public_key.to_openssh().ok().and_then(|encoded| {
+            let offered = key.public_key.to_openssh().ok().and_then(|encoded| {
                 let mut fields = encoded.split_whitespace();
                 Some((fields.next()?.to_string(), fields.next()?.to_string()))
             });
@@ -1567,12 +1575,11 @@ mod tests {
                 events: Arc::clone(&events),
                 forwards: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             };
-            let config = Arc::new(server::Config {
-                auth_rejection_time: Duration::ZERO,
-                auth_rejection_time_initial: Some(Duration::ZERO),
-                keys: vec![host_key.clone()],
-                ..Default::default()
-            });
+            let mut config = server::Config::default();
+            config.auth_rejection_time = Duration::ZERO;
+            config.auth_rejection_time_initial = Some(Duration::ZERO);
+            config.keys = vec![host_key.clone()];
+            let config = Arc::new(config);
             let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
             let task = tokio::spawn(async move {
                 loop {
@@ -1638,7 +1645,7 @@ mod tests {
     }
 
     fn generate_ed25519_key() -> ssh_key::PrivateKey {
-        ssh_key::PrivateKey::random(&mut OsRng, ssh_key::Algorithm::Ed25519).unwrap()
+        ssh_key::PrivateKey::random(&mut os_rng(), ssh_key::Algorithm::Ed25519).unwrap()
     }
 
     fn as_russh_private_key(key: &ssh_key::PrivateKey) -> russh::keys::PrivateKey {
@@ -2262,7 +2269,7 @@ mod tests {
         let known_hosts = files.path("known_hosts");
         write_known_host(&known_hosts, server.address, &server.host_key);
         let passphrase = "typed key passphrase";
-        let encrypted_key = client_key.encrypt(&mut OsRng, passphrase).unwrap();
+        let encrypted_key = client_key.encrypt(&mut os_rng(), passphrase).unwrap();
         let encrypted_key_path = files.path("id_ed25519_encrypted_typed");
         write_private_key(&encrypted_key_path, &encrypted_key);
         let mut config = test_config(server.address, known_hosts);
@@ -2329,7 +2336,7 @@ mod tests {
         disconnect_handle(&handle).await;
 
         let passphrase = "test encrypted key passphrase";
-        let encrypted_key = client_key.encrypt(&mut OsRng, passphrase).unwrap();
+        let encrypted_key = client_key.encrypt(&mut os_rng(), passphrase).unwrap();
         let encrypted_key_path = files.path("id_ed25519_encrypted");
         write_private_key(&encrypted_key_path, &encrypted_key);
 

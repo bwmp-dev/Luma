@@ -42,7 +42,7 @@ use chrono::{SecondsFormat, Utc};
 use hkdf::Hkdf;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use keyring::Entry;
-use rand::{rngs::OsRng, RngCore};
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -51,6 +51,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::errors::{LumaError, Result};
 use crate::keystore::{self, KeystoreState};
+use crate::random::os_rng;
 use crate::storage::host_groups::HostGroupDefaults;
 use crate::storage::vaults::PERSONAL_VAULT_ID;
 use crate::storage::{host_groups, hosts, identities, key_references, settings, snippets, vaults};
@@ -1319,8 +1320,8 @@ fn encrypt_bundle(bundle: &SyncBundle, secret: &VaultSecret) -> Result<Vec<u8>> 
     }
     let mut salt = [0_u8; SALT_LEN];
     let mut nonce = [0_u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut salt);
-    OsRng.fill_bytes(&mut nonce);
+    os_rng().fill_bytes(&mut salt);
+    os_rng().fill_bytes(&mut nonce);
     let key = secret.derive(&salt)?;
 
     let mut blob = Vec::with_capacity(HEADER_LEN + plaintext.len() + 16);
@@ -1555,8 +1556,8 @@ fn encrypt_sync_secret(
     }
     let mut salt = [0_u8; SALT_LEN];
     let mut nonce = [0_u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut salt);
-    OsRng.fill_bytes(&mut nonce);
+    os_rng().fill_bytes(&mut salt);
+    os_rng().fill_bytes(&mut nonce);
     let key = secret.derive(&salt)?;
     let aad = secret_aad(
         key_reference_id,

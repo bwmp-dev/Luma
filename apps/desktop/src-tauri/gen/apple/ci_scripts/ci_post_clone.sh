@@ -20,9 +20,9 @@ curl --proto '=https' --tlsv1.2 -sSf \
   https://sh.rustup.rs
 sh "${rustup_init}" -y --profile minimal --default-toolchain none
 
-rustup toolchain install 1.93.1 --profile minimal
+rustup toolchain install 1.94.1 --profile minimal
 rustup target add \
-  --toolchain 1.93.1 \
+  --toolchain 1.94.1 \
   aarch64-apple-ios \
   aarch64-apple-ios-sim \
   x86_64-apple-ios

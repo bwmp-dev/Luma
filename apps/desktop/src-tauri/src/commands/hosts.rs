@@ -2,13 +2,13 @@ use tauri::State;
 
 use crate::errors::Result;
 use crate::keystore::{self, KeystoreState};
+use crate::random::os_rng;
 use crate::storage::host_groups::{self, HostGroup, HostGroupInput};
 use crate::storage::host_inheritance::{self, EffectiveHost};
 use crate::storage::hosts::{self, Host, HostInput};
 use crate::storage::identities::{self, Identity, IdentityInput};
 use crate::storage::key_references::{self, DerivedPublicKey, KeyReference, KeyReferenceInput};
 use crate::AppState;
-use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 use ssh_key::{Algorithm, LineEnding, PrivateKey};
@@ -592,7 +592,7 @@ fn generate_keystore_key_material(
             ))
         }
     };
-    let mut rng = OsRng;
+    let mut rng = os_rng();
     let mut private_key = PrivateKey::random(&mut rng, algorithm).map_err(|_| {
         crate::errors::LumaError::InvalidInput("could not generate the SSH key".into())
     })?;
@@ -770,7 +770,7 @@ async fn generate_ssh_key(
             "keystore is locked; unlock it before saving secrets".into(),
         ));
     }
-    let mut rng = OsRng;
+    let mut rng = os_rng();
     let mut private_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).map_err(|_| {
         crate::errors::LumaError::InvalidInput("could not generate the SSH key".into())
     })?;
@@ -1075,7 +1075,7 @@ mod tests {
                 public.fingerprint(ssh_key::HashAlg::Sha256).to_string(),
                 generated.fingerprint
             );
-            assert_eq!(public.comment(), "luma-generated-test");
+            assert_eq!(public.comment().as_str_lossy(), "luma-generated-test");
             match key_type {
                 "ed25519" => assert!(generated.public_key.starts_with("ssh-ed25519 ")),
                 "rsa4096" => assert!(generated.public_key.starts_with("ssh-rsa ")),

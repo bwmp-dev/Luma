@@ -159,12 +159,12 @@ select,
      borderless inputs embedded in a styled wrapper opt out with `shadow-none`.
      xterm's hidden helper textarea is excluded: xterm owns terminal focus. */
   input:not(
-    [type="checkbox"],
-    [type="radio"],
-    [type="range"],
-    [type="color"],
-    [type="file"]
-  ):focus-visible,
+      [type="checkbox"],
+      [type="radio"],
+      [type="range"],
+      [type="color"],
+      [type="file"]
+    ):focus-visible,
   textarea:not(.xterm-helper-textarea):focus-visible,
   select:focus-visible {
     box-shadow: 0 0 0 1px var(--accent);

@@ -6,7 +6,7 @@
 //! their own id for it; the remote location is what makes them the same vault.
 
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, SqlitePool};
 
 use crate::errors::{LumaError, Result};
 
@@ -259,10 +259,12 @@ pub async fn delete(pool: &SqlitePool, id: &str) -> Result<()> {
         "tombstones",
         "sync_state",
     ] {
-        sqlx::query(&format!("DELETE FROM {table} WHERE vault_id = ?1"))
-            .bind(id)
-            .execute(&mut *transaction)
-            .await?;
+        sqlx::query(AssertSqlSafe(format!(
+            "DELETE FROM {table} WHERE vault_id = ?1"
+        )))
+        .bind(id)
+        .execute(&mut *transaction)
+        .await?;
     }
     for key_id in &key_ids {
         crate::keystore::delete(&mut *transaction, "key", key_id).await?;

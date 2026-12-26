@@ -21,7 +21,7 @@ use base64::Engine as _;
 use cbc::cipher::{BlockDecryptMut, KeyIvInit};
 use hmac::{Hmac, Mac};
 use rsa::traits::{PrivateKeyParts as _, PublicKeyParts as _};
-use rsa::BigUint;
+use rsa::BoxedUint;
 use serde::Serialize;
 use sha1::Sha1;
 use sha2::Sha256;
@@ -598,11 +598,14 @@ fn build_openssh_container(
             // emit, whichever way PuTTY happened to label the two primes.
             let _iqmp = private.string()?;
 
-            let key = rsa::RsaPrivateKey::from_components(
-                BigUint::from_bytes_be(n),
-                BigUint::from_bytes_be(e),
-                BigUint::from_bytes_be(d),
-                vec![BigUint::from_bytes_be(p), BigUint::from_bytes_be(q)],
+            let key = rsa::PrivateKey::from_components(
+                BoxedUint::from_be_slice_vartime(n),
+                BoxedUint::from_be_slice_vartime(e),
+                BoxedUint::from_be_slice_vartime(d),
+                vec![
+                    BoxedUint::from_be_slice_vartime(p),
+                    BoxedUint::from_be_slice_vartime(q),
+                ],
             )
             // from_components always validates: it proves the primes multiply
             // to n and that d is the true inverse of e. That is the whole
@@ -616,12 +619,12 @@ fn build_openssh_container(
             );
 
             put_string(&mut fields, b"ssh-rsa");
-            put_mpint(&mut fields, &key.n().to_bytes_be());
-            put_mpint(&mut fields, &key.e().to_bytes_be());
-            put_mpint(&mut fields, &key.d().to_bytes_be());
-            put_mpint(&mut fields, &iqmp.to_bytes_be());
-            put_mpint(&mut fields, &p.to_bytes_be());
-            put_mpint(&mut fields, &q.to_bytes_be());
+            put_mpint(&mut fields, &key.n().to_be_bytes());
+            put_mpint(&mut fields, &key.e().to_be_bytes());
+            put_mpint(&mut fields, &key.d().to_be_bytes());
+            put_mpint(&mut fields, &iqmp.to_be_bytes());
+            put_mpint(&mut fields, &p.to_be_bytes());
+            put_mpint(&mut fields, &q.to_be_bytes());
         }
         KeyAlgorithm::Ed25519 => {
             let point = public.string()?;
@@ -715,7 +718,7 @@ fn build_openssh_container(
 ///   already proved `n == p * q` and `d * e == 1 (mod lambda(n))`, and `n` came
 ///   from the public blob. That is the tie, so there is nothing more to do
 ///   here. It also cannot be done here: `ssh-key` 0.6.7 builds an
-///   `rsa::RsaPrivateKey` from an `RsaKeypair` by passing `p` twice instead of
+///   `rsa::PrivateKey` from an `RsaKeypair` by passing `p` twice instead of
 ///   `p, q` (`private/rsa.rs`), so `sign` fails on every valid RSA key.
 /// * Ed25519 — `PrivateKey::from_bytes` derives the public point from the seed
 ///   and rejects a mismatch, and the round trip below re-confirms it.
@@ -848,7 +851,7 @@ pub fn convert(contents: &[u8], passphrase: Option<&str>) -> Result<ConvertedPpk
 pub fn to_openssh(key: &PrivateKey, encrypt_with: Option<&str>) -> Result<Zeroizing<String>> {
     let encoded = match encrypt_with.filter(|passphrase| !passphrase.is_empty()) {
         Some(passphrase) => {
-            let mut rng = rand::rngs::OsRng;
+            let mut rng = crate::random::os_rng();
             key.encrypt(&mut rng, passphrase.as_bytes())
                 .map_err(|_| {
                     LumaError::InvalidInput("could not encrypt the converted PuTTY key".into())
@@ -1182,13 +1185,13 @@ mod tests {
     #[test]
     fn ed25519_seed_with_a_trailing_zero_byte_is_accepted() {
         use ed25519_dalek::SigningKey;
-        use rand::RngCore as _;
+        use rand::Rng as _;
 
         // PuTTY stores the ed25519 seed as a little-endian integer, so a seed
         // whose most significant byte is zero is written one byte short. Roughly
         // one key in 256 looks like this.
         let mut seed = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut seed);
+        crate::random::os_rng().fill_bytes(&mut seed);
         seed[31] = 0;
         let point = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
 

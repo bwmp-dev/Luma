@@ -35,7 +35,21 @@ tokio = { version = "1", features = [
   "time",
 ] }
 russh-sftp = "2.3"
-russh = { version = "0.62.2", default-features = false, features = ["ring", "rsa"] }
+# russh gates its algorithms behind features. Dropping one here silently stops
+# Luma connecting to servers, or opening keys, that depend on it.
+russh = { version = "0.67.1", default-features = false, features = [
+  "ring",
+  "cipher-aes-cbc",
+  "cipher-aes-ctr",
+  "cipher-aes-gcm",
+  "hash-sha1",
+  "kex-dh",
+  "kex-ecdh",
+  "kex-mlkem",
+  "key-ecdsa",
+  "key-encryption",
+  "key-rsa",
+] }
 async-trait = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -44,7 +58,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 sha2 = "0.10"
 zeroize = "1"
-ssh-key = { version = "0.6.7", default-features = false, features = [
+ssh-key = { version = "0.7.1", default-features = false, features = [
   "std",
   "encryption",
   "ed25519",
@@ -55,10 +69,10 @@ ssh-key = { version = "0.6.7", default-features = false, features = [
   "p384",
   "p521",
 ] }
-rsa = { version = "0.9.8", features = ["pkcs5"] }
-ed25519-dalek = { version = "2", features = ["pkcs8"] }
-pkcs8 = { version = "0.10.2", features = ["encryption", "pem"] }
-sqlx = { version = "0.8", default-features = false, features = [
+rsa = { version = "0.10", features = ["pkcs5"] }
+ed25519-dalek = { version = "3", features = ["pkcs8"] }
+pkcs8 = { version = "0.11", features = ["encryption", "pem"] }
+sqlx = { version = "0.9.1", default-features = false, features = [
   "runtime-tokio",
   "sqlite",
   "migrate",
@@ -75,14 +89,14 @@ chacha20poly1305 = "0.10"
 # Managed-vault key sealing: the same ECDH-P256-HKDF-SHA256-AES-256-GCM envelope
 # the collaboration client uses for room keys, implemented here so a vault
 # content key never crosses into JS.
-p256 = { version = "0.13", default-features = false, features = [
+p256 = { version = "0.14", default-features = false, features = [
   "ecdh",
   "pkcs8",
   "std",
 ] }
 hkdf = "0.12"
 aes-gcm = "0.10"
-rand = "0.8"
+rand = "0.10"
 base64 = "0.22"
 fs2 = "0.4"
 # PuTTY .ppk decoding: SHA-1 based key derivation and HMAC for format 2,
@@ -109,6 +123,9 @@ serialport = "4"
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
+
+[dev-dependencies]
+pkcs8 = { version = "0.11", features = ["getrandom"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
@@ -140,7 +157,8 @@ strip = "none"
 [profile.dev.package]
 argon2.opt-level = 3
 blake2.opt-level = 3
-num-bigint-dig.opt-level = 3
+crypto-bigint.opt-level = 3
+crypto-primes.opt-level = 3
 pbkdf2.opt-level = 3
 rsa.opt-level = 3
 salsa20.opt-level = 3

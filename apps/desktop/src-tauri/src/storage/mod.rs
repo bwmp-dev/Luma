@@ -28,7 +28,7 @@ use std::path::Path;
 
 use chrono::Utc;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
-use sqlx::SqlitePool;
+use sqlx::{AssertSqlSafe, SqlitePool};
 
 use crate::errors::Result;
 
@@ -156,7 +156,7 @@ async fn run_migrations_with_recovery(
                     .to_string_lossy()
                     .replace('\\', "/")
                     .replace('\'', "''");
-                sqlx::query(&format!("VACUUM INTO '{escaped_path}'"))
+                sqlx::query(AssertSqlSafe(format!("VACUUM INTO '{escaped_path}'")))
                     .execute(pool)
                     .await
                     .map_err(sqlx::migrate::MigrateError::Execute)?;
@@ -235,7 +235,11 @@ mod tests {
     #[test]
     fn legacy_allowlist_matches_sqlx_sha384_of_shipped_crlf_migrations() {
         for migration in MIGRATOR.iter() {
-            let lf = migration.sql.replace("\r\n", "\n").replace('\r', "\n");
+            let lf = migration
+                .sql
+                .as_str()
+                .replace("\r\n", "\n")
+                .replace('\r', "\n");
             let crlf = lf.replace('\n', "\r\n");
             let checksum = Sha384::digest(crlf.as_bytes());
             assert!(
@@ -275,7 +279,7 @@ mod tests {
             .find(|migration| migration.version == 11)
             .unwrap();
         let mut connection = pool.acquire().await.unwrap();
-        sqlx::raw_sql(&migration.sql)
+        sqlx::raw_sql(migration.sql.clone())
             .execute(&mut *connection)
             .await
             .unwrap();
@@ -343,7 +347,7 @@ mod tests {
             .find(|migration| migration.version == version)
             .unwrap();
         let mut transaction = pool.begin().await.unwrap();
-        sqlx::raw_sql(&migration.sql)
+        sqlx::raw_sql(migration.sql.clone())
             .execute(&mut *transaction)
             .await
             .unwrap();
@@ -425,10 +429,11 @@ mod tests {
             "identities",
             "snippets",
         ] {
-            let vaults: Vec<String> = sqlx::query_scalar(&format!("SELECT vault_id FROM {table}"))
-                .fetch_all(&pool)
-                .await
-                .unwrap();
+            let vaults: Vec<String> =
+                sqlx::query_scalar(AssertSqlSafe(format!("SELECT vault_id FROM {table}")))
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap();
             assert_eq!(
                 vaults,
                 vec!["personal".to_string()],
