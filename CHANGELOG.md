@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.19.0](https://github.com/bwmp-dev/Luma/compare/v0.18.0...v0.19.0) (2026-12-26)
+
+
+### Features
+
+* add privacy-bounded Aptabase diagnostics ([#44](https://github.com/bwmp-dev/Luma/issues/44)) ([b4ddcf8](https://github.com/bwmp-dev/Luma/commit/b4ddcf87d360516fc59e5a7b77e0917914484603))
+
+
+### Bug Fixes
+
+* **deps:** upgrade dependencies with known vulnerabilities ([#54](https://github.com/bwmp-dev/Luma/issues/54)) ([f3191e1](https://github.com/bwmp-dev/Luma/commit/f3191e130b6f0d7382a8d0f427a711d816989637))
+* make diagnostics expiry test independent of clock epoch ([#46](https://github.com/bwmp-dev/Luma/issues/46)) ([d3f85df](https://github.com/bwmp-dev/Luma/commit/d3f85df121146720ccf98e5e831160d2065741e9))
+* **ssh:** support saved passwords for interactive authentication ([114d5d2](https://github.com/bwmp-dev/Luma/commit/114d5d21d7a64f03e372d19ae4d88910f31992b0))
+
 ## [0.18.0](https://github.com/bwmp-dev/Luma/compare/v0.17.1...v0.18.0) (2026-11-08)
 
 
