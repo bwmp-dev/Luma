@@ -249,9 +249,7 @@ export function AccountSection() {
           <div className="mt-3 border-t border-border pt-3 text-xs text-muted">
             <p className="flex items-center gap-1.5">
               <Loader2 size={12} className="animate-spin text-accent" />
-              Enter code <strong className="font-mono text-foreground">
-                {device.userCode}
-              </strong> in
+              Enter code <strong className="font-mono text-foreground">{device.userCode}</strong> in
               your browser to finish signing in.
             </p>
             <button

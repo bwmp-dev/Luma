@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, SqlitePool};
 
 use crate::errors::{LumaError, Result};
 
@@ -440,13 +440,19 @@ pub async fn list(pool: &SqlitePool, vault_id: Option<&str>) -> Result<Vec<Host>
          WHERE is_ephemeral = 0 AND (?1 IS NULL OR vault_id = ?1) \
          ORDER BY favorite DESC, name COLLATE NOCASE"
     );
-    let rows = sqlx::query(&query).bind(vault_id).fetch_all(pool).await?;
+    let rows = sqlx::query(AssertSqlSafe(query))
+        .bind(vault_id)
+        .fetch_all(pool)
+        .await?;
     Ok(rows.iter().map(row_to_host).collect())
 }
 
 pub async fn get(pool: &SqlitePool, id: &str) -> Result<Option<Host>> {
     let query = format!("SELECT {HOST_COLUMNS} FROM hosts WHERE id = ?1");
-    let row = sqlx::query(&query).bind(id).fetch_optional(pool).await?;
+    let row = sqlx::query(AssertSqlSafe(query))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
     Ok(row.as_ref().map(row_to_host))
 }
 
@@ -460,7 +466,7 @@ async fn validate_reference(
     label: &str,
 ) -> Result<()> {
     let query = format!("SELECT 1 FROM {table} WHERE id = ?1 AND (?2 IS NULL OR vault_id = ?2)");
-    if sqlx::query_scalar::<_, i64>(&query)
+    if sqlx::query_scalar::<_, i64>(AssertSqlSafe(query))
         .bind(id)
         .bind(vault_id)
         .fetch_optional(pool)
@@ -910,7 +916,10 @@ pub async fn recent(pool: &SqlitePool, limit: u8) -> Result<Vec<Host>> {
             .collect::<Vec<_>>()
             .join(", ")
     );
-    let rows = sqlx::query(&query).bind(limit).fetch_all(pool).await?;
+    let rows = sqlx::query(AssertSqlSafe(query))
+        .bind(limit)
+        .fetch_all(pool)
+        .await?;
     Ok(rows.iter().map(row_to_host).collect())
 }
 

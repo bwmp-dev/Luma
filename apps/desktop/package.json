@@ -7,8 +7,8 @@
     "apple:icon": "node ../../scripts/compile-apple-icon.mjs",
     "dev": "vp dev",
     "build": "tsc && vp build",
-    "showcase:dev": "vite --config showcase.vite.config.ts",
-    "showcase:build": "vite --config showcase.vite.config.ts build",
+    "showcase:dev": "vp dev --config showcase.vite.config.ts",
+    "showcase:build": "vp build --config showcase.vite.config.ts",
     "screenshots": "node ../../scripts/capture-screenshots.mjs",
     "screenshots:ios": "node ../../scripts/capture-ios-screenshots.mjs",
     "screenshots:ipad": "node ../../scripts/capture-ipad-screenshots.mjs",
@@ -68,8 +68,8 @@
     "playwright": "^1.56.0",
     "tailwindcss": "^4.3.2",
     "typescript": "~5.8.3",
-    "vite": "^8.0.0",
-    "vite-plus": "0.2.5",
-    "vitest": "4.1.10"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.2000",
+    "vite-plus": "1.10.0",
+    "vitest": "5.1.2"
   }
 }

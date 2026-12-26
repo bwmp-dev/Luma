@@ -11,6 +11,7 @@ mod remote_os;
 mod socks5;
 mod tunnels;
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -493,9 +494,106 @@ pub async fn connection_config(
     Ok((config, title))
 }
 
+/// Shared client defaults, so a host-key probe negotiates exactly what the
+/// session it vouches for will.
+fn client_config() -> russh::client::Config {
+    let mut config = russh::client::Config::default();
+    config.preferred.kex = Cow::Owned(client_key_exchanges());
+    config
+}
+
+/// russh stopped offering groups 15-18 by default because serving them to
+/// strangers is expensive. Luma only ever dials out, and some hardened servers
+/// accept little else, so they stay available as a last resort.
+fn client_key_exchanges() -> Vec<russh::kex::Name> {
+    let mut names = russh::Preferred::DEFAULT.kex.into_owned();
+    names.extend([
+        russh::kex::DH_G18_SHA512,
+        russh::kex::DH_G17_SHA512,
+        russh::kex::DH_G16_SHA512,
+        russh::kex::DH_G15_SHA512,
+    ]);
+    names
+}
+
+/// Compares key material only: `PublicKey` equality also covers the comment,
+/// which a known_hosts entry may carry and a server never sends.
+fn is_trusted_key(trusted: &[russh::keys::PublicKey], presented: &russh::keys::PublicKey) -> bool {
+    trusted
+        .iter()
+        .any(|candidate| candidate.key_data() == presented.key_data())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// russh hides algorithms behind cargo features, so a manifest change can
+    /// drop one without any compile error.
+    #[test]
+    fn client_offers_every_algorithm_servers_rely_on() {
+        use russh::keys::ssh_key::{Algorithm, EcdsaCurve};
+        use russh::{cipher, kex, mac};
+
+        let preferred = client_config().preferred;
+        for name in [
+            kex::MLKEM768X25519_SHA256,
+            kex::CURVE25519,
+            kex::DH_GEX_SHA256,
+            kex::DH_G14_SHA256,
+            kex::DH_G15_SHA512,
+            kex::DH_G16_SHA512,
+            kex::DH_G17_SHA512,
+            kex::DH_G18_SHA512,
+        ] {
+            assert!(preferred.kex.contains(&name), "missing {name:?}");
+        }
+        for name in [
+            cipher::CHACHA20_POLY1305,
+            cipher::AES_256_GCM,
+            cipher::AES_256_CTR,
+            cipher::AES_192_CTR,
+            cipher::AES_128_CTR,
+        ] {
+            assert!(preferred.cipher.contains(&name), "missing {name:?}");
+        }
+        for name in [mac::HMAC_SHA512_ETM, mac::HMAC_SHA256] {
+            assert!(preferred.mac.contains(&name), "missing {name:?}");
+        }
+        for algorithm in [
+            Algorithm::Ed25519,
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP256,
+            },
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP384,
+            },
+            Algorithm::Ecdsa {
+                curve: EcdsaCurve::NistP521,
+            },
+            Algorithm::Rsa { hash: None },
+        ] {
+            assert!(preferred.key.contains(&algorithm), "missing {algorithm}");
+        }
+    }
+
+    #[test]
+    fn host_key_trust_ignores_the_comment_but_not_the_key() {
+        use russh::keys::ssh_key::{Algorithm, PrivateKey};
+
+        let generate = || {
+            PrivateKey::random(&mut crate::random::os_rng(), Algorithm::Ed25519)
+                .unwrap()
+                .public_key()
+                .clone()
+        };
+        let presented = generate();
+        let mut stored = presented.clone();
+        stored.set_comment("added by hand");
+
+        assert!(is_trusted_key(std::slice::from_ref(&stored), &presented));
+        assert!(!is_trusted_key(&[stored], &generate()));
+    }
 
     /// The control channel is a hand-kept contract with SshControlEvent in
     /// src/lib/ssh.ts: the tag and every field name has to match that union, or

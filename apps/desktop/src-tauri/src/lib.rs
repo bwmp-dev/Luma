@@ -13,6 +13,7 @@ pub mod mcp;
 mod mosh;
 mod multiplexer;
 mod platform;
+mod random;
 mod repository;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod serial;

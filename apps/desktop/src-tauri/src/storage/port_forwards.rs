@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, SqlitePool};
 
 use crate::errors::{LumaError, Result};
 use crate::storage::hosts;
@@ -181,20 +181,26 @@ pub async fn list(pool: &SqlitePool, host_id: Option<&str>) -> Result<Vec<PortFo
             "SELECT {PORT_FORWARD_COLUMNS} FROM port_forwards
              WHERE host_id = ?1 ORDER BY name COLLATE NOCASE"
         );
-        sqlx::query(&query).bind(host_id).fetch_all(pool).await?
+        sqlx::query(AssertSqlSafe(query))
+            .bind(host_id)
+            .fetch_all(pool)
+            .await?
     } else {
         let query = format!(
             "SELECT {PORT_FORWARD_COLUMNS} FROM port_forwards
              ORDER BY name COLLATE NOCASE"
         );
-        sqlx::query(&query).fetch_all(pool).await?
+        sqlx::query(AssertSqlSafe(query)).fetch_all(pool).await?
     };
     Ok(rows.iter().map(row_to_port_forward).collect())
 }
 
 pub async fn get(pool: &SqlitePool, id: &str) -> Result<Option<PortForward>> {
     let query = format!("SELECT {PORT_FORWARD_COLUMNS} FROM port_forwards WHERE id = ?1");
-    let row = sqlx::query(&query).bind(id).fetch_optional(pool).await?;
+    let row = sqlx::query(AssertSqlSafe(query))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
     Ok(row.as_ref().map(row_to_port_forward))
 }
 

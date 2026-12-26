@@ -31,7 +31,7 @@
     "screenshots:website-mobile": "node scripts/derive-website-mobile-screenshots.mjs",
     "screenshots:play": "node scripts/capture-play-screenshots.mjs",
     "screenshots:play:feature": "node scripts/render-play-feature-graphic.mjs",
-    "showcase:serve": "SHOWCASE_PLATFORM=ios pnpm --dir apps/desktop exec vite --config showcase.vite.config.ts --port 4173 --strictPort",
+    "showcase:serve": "SHOWCASE_PLATFORM=ios pnpm --dir apps/desktop exec vp dev --config showcase.vite.config.ts --port 4173 --strictPort",
     "showcase:sim:iphone": "pnpm --dir apps/desktop exec tauri ios dev \"Luma-iPhone-6.5\" --no-dev-server-wait -c '{\"build\":{\"beforeDevCommand\":\"\",\"devUrl\":\"http://localhost:4173\"}}'",
     "showcase:sim:ipad": "pnpm --dir apps/desktop exec tauri ios dev \"Luma-iPad-13\" --no-dev-server-wait -c '{\"build\":{\"beforeDevCommand\":\"\",\"devUrl\":\"http://localhost:4173\"}}'",
     "screenshots:appstore:iphone": "node scripts/capture-simulator-screenshots.mjs --device iphone",
@@ -48,7 +48,7 @@
     "release:android": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-release.ps1"
   },
   "devDependencies": {
-    "vite-plus": "0.2.5"
+    "vite-plus": "1.10.0"
   },
   "packageManager": "pnpm@11.20.0"
 }

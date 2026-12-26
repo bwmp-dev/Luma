@@ -471,10 +471,14 @@ impl client::Handler for ProbeClient {
 
     async fn check_server_key(
         &mut self,
-        key: &russh::keys::PublicKey,
+        key: &russh::keys::PublicKeyOrCertificate,
     ) -> std::result::Result<bool, Self::Error> {
+        // Host certificates are never offered, so there is no plain key to trust.
+        let russh::keys::PublicKeyOrCertificate::PublicKey { key, .. } = key else {
+            return Ok(false);
+        };
         *self.captured.lock().unwrap() = Some(key.clone());
-        Ok(self.trusted_keys.iter().any(|trusted| trusted == key))
+        Ok(super::is_trusted_key(&self.trusted_keys, key))
     }
 }
 
@@ -489,10 +493,9 @@ where
 {
     let captured = std::sync::Arc::new(Mutex::new(None));
     let trusted_keys = std::sync::Arc::new(trusted_public_keys(config)?);
-    let client_config = std::sync::Arc::new(client::Config {
-        inactivity_timeout: Some(Duration::from_secs(PROBE_CONNECT_TIMEOUT_SECONDS)),
-        ..Default::default()
-    });
+    let mut client_config = super::client_config();
+    client_config.inactivity_timeout = Some(Duration::from_secs(PROBE_CONNECT_TIMEOUT_SECONDS));
+    let client_config = std::sync::Arc::new(client_config);
     let result = timeout(
         Duration::from_secs(PROBE_PROCESS_TIMEOUT_SECONDS),
         client::connect_stream(

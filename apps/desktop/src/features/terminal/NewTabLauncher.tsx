@@ -147,24 +147,20 @@ export function NewTabLauncher({ tabId, active }: { tabId: string; active: boole
   );
   const localLaunchers = useMemo<LocalLauncher[]>(
     () => [
-      ...shells.map(
-        (shell): LocalLauncher => ({
-          key: `shell:${shell.id}`,
-          ref: { kind: "shell", id: shell.id },
-          name: shell.name,
-          hint: shell.kind === "wsl" ? "WSL" : null,
-          icon: <ShellIcon shell={shell} size={15} />,
-        }),
-      ),
-      ...profiles.map(
-        (profile): LocalLauncher => ({
-          key: `profile:${profile.id}`,
-          ref: { kind: "profile", id: profile.id },
-          name: profile.name,
-          hint: "Profile",
-          icon: <SquareTerminal size={15} />,
-        }),
-      ),
+      ...shells.map((shell): LocalLauncher => ({
+        key: `shell:${shell.id}`,
+        ref: { kind: "shell", id: shell.id },
+        name: shell.name,
+        hint: shell.kind === "wsl" ? "WSL" : null,
+        icon: <ShellIcon shell={shell} size={15} />,
+      })),
+      ...profiles.map((profile): LocalLauncher => ({
+        key: `profile:${profile.id}`,
+        ref: { kind: "profile", id: profile.id },
+        name: profile.name,
+        hint: "Profile",
+        icon: <SquareTerminal size={15} />,
+      })),
     ],
     [shells, profiles],
   );

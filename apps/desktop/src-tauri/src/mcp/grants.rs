@@ -1,6 +1,6 @@
 //! Grant tokens: generation, digesting, and comparison.
 //!
-//! A token is 256 bits of `OsRng` shown to the user once and never persisted in
+//! A token is 256 bits of system randomness shown to the user once and never persisted in
 //! recoverable form. Only its SHA-256 is stored, and a presented token is
 //! looked up *by* that digest, so a wrong token costs one indexed miss and
 //! never iterates grants.
@@ -10,7 +10,7 @@
 //! hashing the keystore uses would buy nothing here.
 
 use base64::Engine;
-use rand::RngCore;
+use rand::Rng;
 use sha2::{Digest, Sha256};
 
 /// Marks a token as ours in an agent's config file, where it sits beside tokens
@@ -30,7 +30,7 @@ pub(crate) struct GeneratedToken {
 
 pub(crate) fn generate() -> GeneratedToken {
     let mut bytes = [0u8; TOKEN_BYTES];
-    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    crate::random::os_rng().fill_bytes(&mut bytes);
     let token = format!(
         "{TOKEN_PREFIX}{}",
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)

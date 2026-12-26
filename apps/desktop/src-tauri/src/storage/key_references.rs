@@ -2,7 +2,7 @@
 use keyring::Entry;
 use pkcs8::der::pem::PemLabel;
 use pkcs8::der::SecretDocument;
-use pkcs8::{DecodePrivateKey as _, EncryptedPrivateKeyInfo};
+use pkcs8::{DecodePrivateKey as _, EncryptedPrivateKeyInfoRef};
 use rsa::pkcs1::DecodeRsaPrivateKey as _;
 use serde::{Deserialize, Serialize};
 use sqlx::{Executor, Row, Sqlite, SqlitePool};
@@ -77,8 +77,8 @@ fn encode_public_key(mut public_key: PublicKey) -> Result<DerivedPublicKey> {
     })
 }
 
-fn public_key_from_rsa(private_key: &rsa::RsaPrivateKey) -> Result<PublicKey> {
-    let rsa_public = rsa::RsaPublicKey::from(private_key);
+fn public_key_from_rsa(private_key: &rsa::PrivateKey) -> Result<PublicKey> {
+    let rsa_public = rsa::PublicKey::from(private_key);
     let ssh_public = ssh_key::public::RsaPublicKey::try_from(rsa_public).map_err(|_| {
         LumaError::InvalidInput(
             "could not derive an SSH public key from the RSA private key".into(),
@@ -97,7 +97,7 @@ fn parse_unencrypted_pem(private_key: &str) -> Option<Result<PublicKey>> {
         && !private_key.contains("Proc-Type: 4,ENCRYPTED")
     {
         return Some(
-            rsa::RsaPrivateKey::from_pkcs1_pem(private_key)
+            rsa::PrivateKey::from_pkcs1_pem(private_key)
                 .map_err(|_| {
                     LumaError::InvalidInput(
                         "private key could not be parsed as an RSA PEM private key".into(),
@@ -108,7 +108,7 @@ fn parse_unencrypted_pem(private_key: &str) -> Option<Result<PublicKey>> {
     }
 
     if private_key.contains("-----BEGIN PRIVATE KEY-----") {
-        if let Ok(rsa_key) = rsa::RsaPrivateKey::from_pkcs8_pem(private_key) {
+        if let Ok(rsa_key) = rsa::PrivateKey::from_pkcs8_pem(private_key) {
             return Some(public_key_from_rsa(&rsa_key));
         }
         if let Ok(ed25519_key) = ed25519_dalek::SigningKey::from_pkcs8_pem(private_key) {
@@ -136,12 +136,13 @@ fn parse_encrypted_pkcs8(private_key: &str, passphrase: Option<&str>) -> Option<
         let (label, document) = SecretDocument::from_pem(private_key).map_err(|_| {
             LumaError::InvalidInput("encrypted private key PEM is malformed".into())
         })?;
-        EncryptedPrivateKeyInfo::validate_pem_label(label).map_err(|_| {
+        EncryptedPrivateKeyInfoRef::validate_pem_label(label).map_err(|_| {
             LumaError::InvalidInput("encrypted private key PEM is malformed".into())
         })?;
-        let encrypted = EncryptedPrivateKeyInfo::try_from(document.as_bytes()).map_err(|_| {
-            LumaError::InvalidInput("encrypted private key PEM is malformed".into())
-        })?;
+        let encrypted =
+            EncryptedPrivateKeyInfoRef::try_from(document.as_bytes()).map_err(|_| {
+                LumaError::InvalidInput("encrypted private key PEM is malformed".into())
+            })?;
         encrypted.decrypt(passphrase).map_err(|_| {
             LumaError::InvalidInput(
                 "could not decrypt private key; the passphrase is incorrect or the encryption is unsupported"
@@ -151,7 +152,7 @@ fn parse_encrypted_pkcs8(private_key: &str, passphrase: Option<&str>) -> Option<
     })();
 
     Some(decrypted.and_then(|document| {
-        if let Ok(rsa_key) = rsa::RsaPrivateKey::from_pkcs8_der(document.as_bytes()) {
+        if let Ok(rsa_key) = rsa::PrivateKey::from_pkcs8_der(document.as_bytes()) {
             return public_key_from_rsa(&rsa_key);
         }
         if let Ok(ed25519_key) = ed25519_dalek::SigningKey::from_pkcs8_der(document.as_bytes()) {
@@ -676,8 +677,9 @@ fn delete_chunked_secret(service: &str, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::random::os_rng;
     use pkcs8::EncodePrivateKey as _;
-    use rand::{rngs::OsRng, RngCore};
+    use rand::Rng as _;
     use rsa::pkcs1::EncodeRsaPrivateKey as _;
     use ssh_key::{Algorithm, LineEnding};
 
@@ -732,7 +734,7 @@ mod tests {
     #[tokio::test]
     async fn keystore_imports_derive_rsa_and_ed25519_metadata_from_private_keys() {
         let pool = crate::storage::init_in_memory().await.unwrap();
-        let mut rng = OsRng;
+        let mut rng = os_rng();
         let rsa = PrivateKey::random(&mut rng, Algorithm::Rsa { hash: None }).unwrap();
         let ed25519 = PrivateKey::random(&mut rng, Algorithm::Ed25519).unwrap();
 
@@ -767,7 +769,7 @@ mod tests {
     #[tokio::test]
     async fn keystore_update_replaces_existing_mismatched_metadata() {
         let pool = crate::storage::init_in_memory().await.unwrap();
-        let mut rng = OsRng;
+        let mut rng = os_rng();
         let private_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).unwrap();
         let expected = authoritative_values(&private_key);
         let private_key = private_key.to_openssh(LineEnding::LF).unwrap();
@@ -816,8 +818,8 @@ mod tests {
 
     #[test]
     fn unencrypted_rsa_pem_and_rsa_and_ed25519_pkcs8_are_supported() {
-        let mut rng = OsRng;
-        let rsa_key = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let mut rng = os_rng();
+        let rsa_key = rsa::PrivateKey::new(&mut rng, 2048).unwrap();
         let rsa_expected = encode_public_key(public_key_from_rsa(&rsa_key).unwrap()).unwrap();
         let rsa_pem = rsa_key.to_pkcs1_pem(pkcs8::LineEnding::LF).unwrap();
         let rsa_pkcs8 = rsa_key.to_pkcs8_pem(pkcs8::LineEnding::LF).unwrap();
@@ -838,7 +840,7 @@ mod tests {
 
     #[test]
     fn encrypted_openssh_public_key_derivation_does_not_need_the_passphrase() {
-        let mut rng = OsRng;
+        let mut rng = os_rng();
         let private_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).unwrap();
         let expected = authoritative_values(&private_key);
         let encrypted = private_key
@@ -856,10 +858,10 @@ mod tests {
 
     #[test]
     fn encrypted_pkcs8_reports_missing_and_incorrect_passphrases() {
-        let mut rng = OsRng;
-        let rsa_key = rsa::RsaPrivateKey::new(&mut rng, 2048).unwrap();
+        let mut rng = os_rng();
+        let rsa_key = rsa::PrivateKey::new(&mut rng, 2048).unwrap();
         let encrypted = rsa_key
-            .to_pkcs8_encrypted_pem(&mut rng, "actual passphrase", pkcs8::LineEnding::LF)
+            .to_pkcs8_encrypted_pem("actual passphrase", pkcs8::LineEnding::LF)
             .unwrap();
 
         let missing = derive_public_key(&encrypted, None).unwrap_err();
@@ -883,13 +885,13 @@ mod tests {
 
     #[test]
     fn encrypted_ed25519_pkcs8_is_supported() {
-        let mut rng = OsRng;
+        let mut rng = os_rng();
         let mut seed = [0_u8; 32];
         rng.fill_bytes(&mut seed);
         let key = ed25519_dalek::SigningKey::from_bytes(&seed);
         seed.zeroize();
         let encrypted = key
-            .to_pkcs8_encrypted_pem(&mut rng, "ed25519 passphrase", pkcs8::LineEnding::LF)
+            .to_pkcs8_encrypted_pem("ed25519 passphrase", pkcs8::LineEnding::LF)
             .unwrap();
 
         let derived = derive_public_key(&encrypted, Some("ed25519 passphrase")).unwrap();
@@ -909,7 +911,7 @@ mod tests {
 
     #[test]
     fn agent_keys_accept_only_device_bound_public_metadata() {
-        let mut rng = OsRng;
+        let mut rng = os_rng();
         let private_key = PrivateKey::random(&mut rng, Algorithm::Ed25519).unwrap();
         let expected = authoritative_values(&private_key);
         let input = KeyReferenceInput {

@@ -17,17 +17,18 @@ use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use base64::Engine;
 use hkdf::Hkdf;
 use p256::ecdh::diffie_hellman;
-use p256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
+use p256::elliptic_curve::sec1::{FromSec1Point, ToSec1Point};
+use p256::elliptic_curve::Generate;
 use p256::pkcs8::DecodePrivateKey;
-use p256::{EncodedPoint, PublicKey, SecretKey};
-use rand::rngs::OsRng;
-use rand::RngCore;
+use p256::{PublicKey, Sec1Point, SecretKey};
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::collaboration::{DevicePublicKey, SerializedDevicePrivateKey};
 use crate::errors::{LumaError, Result};
+use crate::random::os_rng;
 
 pub const VAULT_KEY_ENVELOPE_ALGORITHM: &str = "ECDH-P256-HKDF-SHA256-AES-256-GCM";
 pub const DEVICE_KEY_ALGORITHM: &str = "ECDH-P256";
@@ -65,7 +66,7 @@ pub struct EnvelopeContext<'a> {
 
 pub fn generate_content_key() -> Zeroizing<[u8; CONTENT_KEY_LEN]> {
     let mut key = Zeroizing::new([0_u8; CONTENT_KEY_LEN]);
-    OsRng.fill_bytes(&mut *key);
+    os_rng().fill_bytes(&mut *key);
     key
 }
 
@@ -77,13 +78,13 @@ pub fn seal(
     validate_context(context)?;
     let recipient_key = import_public_key(recipient)?;
 
-    let ephemeral = SecretKey::random(&mut OsRng);
+    let ephemeral = SecretKey::generate_from_rng(&mut os_rng());
     let ephemeral_public = export_public_key(&ephemeral.public_key());
 
     let mut salt = [0_u8; SALT_LEN];
     let mut nonce = [0_u8; NONCE_LEN];
-    OsRng.fill_bytes(&mut salt);
-    OsRng.fill_bytes(&mut nonce);
+    os_rng().fill_bytes(&mut salt);
+    os_rng().fill_bytes(&mut nonce);
 
     let wrapping_key = derive_wrapping_key(
         ephemeral.to_nonzero_scalar(),
@@ -243,16 +244,15 @@ fn import_public_key(key: &DevicePublicKey) -> Result<PublicKey> {
             "unsupported device public key algorithm".into(),
         ));
     }
-    let x = decode_fixed(&key.x, 32, "device public key x-coordinate")?;
-    let y = decode_fixed(&key.y, 32, "device public key y-coordinate")?;
-    let point =
-        EncodedPoint::from_affine_coordinates(x.as_slice().into(), y.as_slice().into(), false);
-    Option::from(PublicKey::from_encoded_point(&point))
+    let x = decode_coordinate(&key.x, "device public key x-coordinate")?;
+    let y = decode_coordinate(&key.y, "device public key y-coordinate")?;
+    let point = Sec1Point::from_affine_coordinates(&x.into(), &y.into(), false);
+    Option::from(PublicKey::from_sec1_point(&point))
         .ok_or_else(|| LumaError::InvalidInput("device public key is not on the curve".into()))
 }
 
 fn export_public_key(key: &PublicKey) -> DevicePublicKey {
-    let point = key.to_encoded_point(false);
+    let point = key.to_sec1_point(false);
     let base64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     DevicePublicKey {
         algorithm: DEVICE_KEY_ALGORITHM.to_string(),
@@ -279,6 +279,12 @@ fn import_private_key(key: &SerializedDevicePrivateKey) -> Result<SecretKey> {
         .map_err(|_| LumaError::InvalidInput("device private key is invalid".into()))
 }
 
+fn decode_coordinate(value: &str, name: &str) -> Result<[u8; 32]> {
+    decode_fixed(value, 32, name)?
+        .try_into()
+        .map_err(|_| LumaError::InvalidInput(format!("{name} has an invalid length")))
+}
+
 fn decode_fixed(value: &str, len: usize, name: &str) -> Result<Vec<u8>> {
     let base64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
     let bytes = base64
@@ -298,7 +304,7 @@ mod tests {
 
     fn device() -> (DevicePublicKey, SerializedDevicePrivateKey) {
         use p256::pkcs8::EncodePrivateKey;
-        let secret = SecretKey::random(&mut OsRng);
+        let secret = SecretKey::generate_from_rng(&mut os_rng());
         let base64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let pkcs8 = secret.to_pkcs8_der().unwrap();
         (
@@ -390,6 +396,17 @@ mod tests {
         assert_ne!(first.ephemeral_public_key.x, second.ephemeral_public_key.x);
     }
 
+    /// The private half of a real `crypto.subtle` P-256 device identity.
+    fn webcrypto_private_key() -> SerializedDevicePrivateKey {
+        SerializedDevicePrivateKey {
+            algorithm: DEVICE_KEY_ALGORITHM.to_string(),
+            pkcs8: "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgqC9QMcYzX2LuLzIOp4h0\
+                    1jVjKdwG9JtiSiHC2ZRQLcOhRANCAASZzOpV7UDZmFdWNpSfsZDzFImLmyvdRcnjWZE2\
+                    Fc-8BWKGzqdq22k6l9AhybulN0caQpssUOy-efB3ywCKakS8"
+                .to_string(),
+        }
+    }
+
     /// The device identity is minted by WebCrypto in the collaboration client
     /// and only ever read here, so this fixture is a real `crypto.subtle`
     /// P-256 export: it pins the PKCS#8 and base64url-JWK shapes that Rust has
@@ -401,13 +418,7 @@ mod tests {
             x: "mczqVe1A2ZhXVjaUn7GQ8xSJi5sr3UXJ41mRNhXPvAU".to_string(),
             y: "YobOp2rbaTqX0CHJu6U3RxpCmyxQ7L558HfLAIpqRLw".to_string(),
         };
-        let private = SerializedDevicePrivateKey {
-            algorithm: DEVICE_KEY_ALGORITHM.to_string(),
-            pkcs8: "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgqC9QMcYzX2LuLzIOp4h0\
-                    1jVjKdwG9JtiSiHC2ZRQLcOhRANCAASZzOpV7UDZmFdWNpSfsZDzFImLmyvdRcnjWZE2\
-                    Fc-8BWKGzqdq22k6l9AhybulN0caQpssUOy-efB3ywCKakS8"
-                .to_string(),
-        };
+        let private = webcrypto_private_key();
 
         // The private key really is the counterpart of the advertised public one.
         let imported = import_private_key(&private).unwrap();
@@ -417,6 +428,36 @@ mod tests {
         let envelope = seal(&key, &public, context("vault-1", 3, "device-1")).unwrap();
         let opened = open(&envelope, &private, context("vault-1", 3, "device-1")).unwrap();
         assert_eq!(*opened, *key);
+    }
+
+    /// Sealed by Luma 0.18.0. Envelopes like it are stored on the server, so a
+    /// change that cannot open this one locks people out of their vaults.
+    #[test]
+    fn an_envelope_from_an_earlier_release_still_opens() {
+        let envelope: VaultKeyEnvelope = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "algorithm": "ECDH-P256-HKDF-SHA256-AES-256-GCM",
+            "vaultId": "vault-1",
+            "keyEpoch": 3,
+            "recipientDeviceId": "device-1",
+            "ephemeralPublicKey": {
+                "algorithm": "ECDH-P256",
+                "x": "SCAryEDo8Vs_IgrU36OiInc_lkYd08XRN-5lRtwv0qY",
+                "y": "FGZ1_ggPz60DzusoqED8-HYIJtRmDzEZXYyU_llTQeI"
+            },
+            "salt": "kmdJ4lwDwBnyAF4MJoCMmQ",
+            "nonce": "tUYLGc3o4gbc7A9O",
+            "ciphertext": "NAUUF85eenFnTjuUOAExqIpNbaSkVteMj1kOiGR4wsc6u9MN4Hw6ss4S5VKfBJ3f"
+        }))
+        .unwrap();
+
+        let opened = open(
+            &envelope,
+            &webcrypto_private_key(),
+            context("vault-1", 3, "device-1"),
+        )
+        .unwrap();
+        assert_eq!(*opened, [7_u8; CONTENT_KEY_LEN]);
     }
 
     #[test]

@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use rand::Rng;
+use rand::RngExt;
 use serde_json::{json, Value};
 
 use config::Config;
@@ -419,7 +419,7 @@ fn new_session_id() -> String {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
-    let random: u64 = rand::thread_rng().gen_range(0..=99_999_999);
+    let random: u64 = rand::rng().random_range(0..=99_999_999);
     (epoch_seconds * 100_000_000 + random).to_string()
 }
 

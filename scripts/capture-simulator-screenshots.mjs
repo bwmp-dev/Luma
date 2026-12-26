@@ -10,7 +10,7 @@
  *
  * The app must already be running against the showcase dev server:
  *
- *   pnpm --dir apps/desktop exec vite --config showcase.vite.config.ts --port 4173 --strictPort
+ *   pnpm --dir apps/desktop exec vp dev --config showcase.vite.config.ts --port 4173 --strictPort
  *   pnpm --dir apps/desktop exec tauri ios dev "<device>" --no-dev-server-wait \
  *     -c '{"build":{"beforeDevCommand":"","devUrl":"http://localhost:4173/showcase.html?platform=ios"}}'
  *

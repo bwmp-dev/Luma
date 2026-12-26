@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
-use sqlx::{Row, SqlitePool};
+use sqlx::{AssertSqlSafe, Row, SqlitePool};
 
 use crate::errors::{LumaError, Result};
 
@@ -177,7 +177,7 @@ async fn validate_default_references(
             continue;
         };
         let query = format!("SELECT 1 FROM {table} WHERE id = ?1 AND vault_id = ?2");
-        if sqlx::query_scalar::<_, i64>(&query)
+        if sqlx::query_scalar::<_, i64>(AssertSqlSafe(query))
             .bind(id)
             .bind(vault_id)
             .fetch_optional(pool)
@@ -244,13 +244,19 @@ pub async fn list(pool: &SqlitePool, vault_id: Option<&str>) -> Result<Vec<HostG
          FROM host_groups WHERE ?1 IS NULL OR vault_id = ?1
          ORDER BY sort_order, name COLLATE NOCASE"
     );
-    let rows = sqlx::query(&query).bind(vault_id).fetch_all(pool).await?;
+    let rows = sqlx::query(AssertSqlSafe(query))
+        .bind(vault_id)
+        .fetch_all(pool)
+        .await?;
     Ok(rows.iter().map(row_to_group).collect())
 }
 
 pub async fn get(pool: &SqlitePool, id: &str) -> Result<Option<HostGroup>> {
     let query = format!("SELECT {GROUP_COLUMNS} FROM host_groups WHERE id = ?1");
-    let row = sqlx::query(&query).bind(id).fetch_optional(pool).await?;
+    let row = sqlx::query(AssertSqlSafe(query))
+        .bind(id)
+        .fetch_optional(pool)
+        .await?;
     Ok(row.as_ref().map(row_to_group))
 }
 
