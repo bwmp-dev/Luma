@@ -1,4 +1,6 @@
 use std::fs;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use std::io;
 use std::path::{Component, Path, PathBuf};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::time::UNIX_EPOCH;
@@ -209,16 +211,12 @@ fn drive_roots(mask: u32) -> Vec<String> {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub async fn local_mkdir(path: String) -> Result<()> {
+pub async fn local_mkdir(path: String, app_data_dir: PathBuf) -> Result<()> {
     tokio::task::spawn_blocking(move || {
         let path = validated_creation_path(&path)?;
-        if path.exists() {
-            return Err(LumaError::SftpFailed(
-                "local destination already exists".into(),
-            ));
-        }
+        reject_app_data_path(&path, &app_data_dir)?;
         fs::create_dir(&path)
-            .map_err(|error| local_io_error("could not create local directory", error))
+            .map_err(|error| creation_error("could not create local directory", error))
     })
     .await
     .map_err(|error| LumaError::SftpFailed(format!("local directory task failed: {error}")))?
@@ -232,15 +230,60 @@ pub async fn local_rename(from: String, to: String, app_data_dir: PathBuf) -> Re
         reject_filesystem_root(&from)?;
         reject_app_data_path(&from, &app_data_dir)?;
         reject_app_data_path(&to, &app_data_dir)?;
-        if to.exists() {
-            return Err(LumaError::SftpFailed(
-                "local destination already exists".into(),
-            ));
-        }
-        fs::rename(&from, &to).map_err(|error| local_io_error("could not rename local path", error))
+        rename_new(&from, &to).map_err(|error| creation_error("could not rename local path", error))
     })
     .await
     .map_err(|error| LumaError::SftpFailed(format!("local rename task failed: {error}")))?
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn creation_error(context: &str, error: io::Error) -> LumaError {
+    if error.kind() == io::ErrorKind::AlreadyExists {
+        LumaError::SftpFailed("local destination already exists".into())
+    } else {
+        local_io_error(context, error)
+    }
+}
+
+// Let the filesystem check for conflicts as part of the rename. This also
+// protects dangling symlinks, which Path::exists follows and fails to see.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{renameat_with, RenameFlags, CWD};
+    renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE)?;
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    // On platforms without a no-replace primitive here, check the directory
+    // entry itself. Another writer can still create it after this check.
+    match fs::symlink_metadata(to) {
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(from, to),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+    let wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect::<Vec<_>>()
+    };
+    let from = wide(from);
+    let to = wide(to);
+    // SAFETY: both validated paths are NUL-terminated and live through the call.
+    // MoveFileW refuses an existing target, unlike std::fs::rename on Windows.
+    if unsafe { MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -485,20 +528,25 @@ fn has_empty_component(path: &str) -> bool {
 }
 
 pub(super) fn reject_app_data_path(path: &Path, app_data_dir: &Path) -> Result<()> {
-    let canonical_app = app_data_dir
+    // Rename and delete operate on the last directory entry, even when it
+    // points elsewhere. Check the entry itself as well as any existing target.
+    let app = app_data_dir
         .canonicalize()
-        .unwrap_or_else(|_| app_data_dir.to_path_buf());
-    let canonical_path = if path.exists() {
-        path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-    } else if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-        parent
+        .map_err(|error| local_io_error("could not locate application data", error))?;
+    let entry = match (path.parent(), path.file_name()) {
+        (Some(parent), Some(name)) => parent
             .canonicalize()
-            .unwrap_or_else(|_| parent.to_path_buf())
-            .join(name)
-    } else {
-        path.to_path_buf()
+            .map_err(|error| local_io_error("could not resolve local parent", error))?
+            .join(name),
+        _ => path.to_path_buf(),
     };
-    if path_is_within(&canonical_path, &canonical_app) {
+    if path_is_within(&entry, &app)
+        || path_is_within(&app, &entry)
+        || path_is_within(app_data_dir, path)
+        || entry
+            .canonicalize()
+            .is_ok_and(|target| path_is_within(&target, &app))
+    {
         return Err(LumaError::InvalidInput(
             "local operation may not modify Luma's application data directory".into(),
         ));
@@ -767,5 +815,163 @@ mod tests {
         let error = reject_app_data_path(&protected, &app_data).unwrap_err();
         assert_eq!(error.category(), "invalid-input");
         fs::remove_dir_all(base).unwrap();
+    }
+}
+
+#[cfg(all(test, not(any(target_os = "android", target_os = "ios"))))]
+mod local_operation_tests {
+    use super::*;
+
+    fn path_text(path: &Path) -> String {
+        path.to_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn cannot_rename_a_parent_of_app_data() {
+        check_parent_protected(true).await;
+    }
+
+    #[tokio::test]
+    async fn cannot_recursively_delete_a_parent_of_app_data() {
+        check_parent_protected(false).await;
+    }
+
+    async fn check_parent_protected(rename: bool) {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("settings");
+        let app = parent.join("luma");
+        let database = app.join("database");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(&database, b"keep").unwrap();
+
+        let result = if rename {
+            let target = temp.path().join("other");
+            local_rename(path_text(&parent), path_text(&target), app).await
+        } else {
+            local_delete(path_text(&parent), true, app).await
+        };
+        assert_eq!(result.unwrap_err().category(), "invalid-input");
+        assert_eq!(fs::read(database).unwrap(), b"keep");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn rename_preserves_a_dangling_link_at_the_destination() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("app");
+        fs::create_dir(&app).unwrap();
+        let from = temp.path().join("report");
+        let to = temp.path().join("link");
+        fs::write(&from, b"contents").unwrap();
+        symlink("missing", &to).unwrap();
+
+        let result = local_rename(path_text(&from), path_text(&to), app).await;
+        assert!(result.unwrap_err().to_string().contains("already exists"));
+        assert_eq!(fs::read_link(to).unwrap(), Path::new("missing"));
+        assert_eq!(fs::read(from).unwrap(), b"contents");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_link_stored_in_app_data_is_protected_even_when_its_target_is_outside() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("app");
+        fs::create_dir(&app).unwrap();
+        let target = temp.path().join("external");
+        fs::write(&target, b"external file").unwrap();
+        let link = app.join("link");
+        symlink(&target, &link).unwrap();
+
+        let result = local_delete(path_text(&link), false, app).await;
+        assert_eq!(result.unwrap_err().category(), "invalid-input");
+        assert_eq!(fs::read_link(link).unwrap(), target);
+    }
+
+    #[tokio::test]
+    async fn moving_a_sibling_with_a_similar_name_does_not_affect_app_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("luma");
+        let folder = temp.path().join("luma-files");
+        let target = temp.path().join("working files");
+        fs::create_dir(&app).unwrap();
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("📁.txt"), b"contents").unwrap();
+        local_rename(path_text(&folder), path_text(&target), app.clone())
+            .await
+            .unwrap();
+        assert_eq!(fs::read(target.join("📁.txt")).unwrap(), b"contents");
+        assert!(local_delete(path_text(&target), false, app.clone())
+            .await
+            .is_err());
+        local_delete(path_text(&target), true, app.clone())
+            .await
+            .unwrap();
+        assert!(!target.exists());
+        assert!(app.is_dir());
+    }
+    #[tokio::test]
+    async fn creating_a_folder_checks_the_same_app_data_boundary() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("app");
+        fs::create_dir(&app).unwrap();
+        let protected = app.join("new folder");
+        let result = local_mkdir(path_text(&protected), app.clone()).await;
+        assert_eq!(result.unwrap_err().category(), "invalid-input");
+        assert!(!protected.exists());
+
+        let child = temp.path().join("new folder");
+        local_mkdir(path_text(&child), app.clone()).await.unwrap();
+        assert!(child.is_dir());
+        let result = local_mkdir(path_text(&child), app).await;
+        assert!(result.unwrap_err().to_string().contains("already exists"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn directory_aliases_cannot_redirect_a_creation_into_app_data() {
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("app");
+        let alias = temp.path().join("alias");
+        fs::create_dir(&app).unwrap();
+        std::os::unix::fs::symlink(&app, &alias).unwrap();
+        let result = local_mkdir(path_text(&alias.join("new")), app.clone()).await;
+        assert_eq!(result.unwrap_err().category(), "invalid-input");
+        assert!(!app.join("new").exists());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn only_one_concurrent_rename_can_claim_a_filename() {
+        let temp = tempfile::tempdir().unwrap();
+        let to = temp.path().join("shared");
+        let start = std::sync::Barrier::new(8);
+        let sources: Vec<_> = (0..8)
+            .map(|n| {
+                let path = temp.path().join(format!("source-{n}"));
+                fs::write(&path, [n]).unwrap();
+                path
+            })
+            .collect();
+        std::thread::scope(|scope| {
+            for from in &sources {
+                scope.spawn(|| {
+                    start.wait();
+                    if let Err(error) = rename_new(from, &to) {
+                        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+                    }
+                });
+            }
+        });
+        let winner = fs::read(&to).unwrap()[0] as usize;
+        assert!(winner < sources.len());
+        for (n, from) in sources.iter().enumerate() {
+            if n == winner {
+                assert!(!from.exists());
+            } else {
+                assert_eq!(fs::read(from).unwrap(), [n as u8]);
+            }
+        }
     }
 }
