@@ -48,13 +48,7 @@ import { cn } from "../../lib/utils";
 import { ContextMenu, type MenuAction } from "../../components/ContextMenu";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DistroIcon } from "../../components/DistroIcon";
-import { HostEditorDialog } from "./HostEditorDialog";
 import { MobileHostEditor } from "../mobile/MobileHostEditor";
-import { KeyReferencesDialog } from "./KeyReferencesDialog";
-import { IdentitiesDialog } from "./IdentitiesDialog";
-import { GroupDialog } from "./GroupDialog";
-import { ImportDialog } from "./ImportDialog";
-import { PortForwardsDialog } from "../portForwards/PortForwardsDialog";
 import { useUiStore } from "../../stores/uiStore";
 import { useServerStatsStore } from "../../stores/serverStatsStore";
 import { useTunnelStore } from "../../stores/tunnelStore";
@@ -64,6 +58,31 @@ import { useVaultStore } from "../../stores/vaultStore";
 import { useVaults } from "../../hooks/useVaults";
 import { PERSONAL_VAULT_ID, type Vault } from "../../lib/vaults";
 import { useFleetStore } from "../../stores/fleetStore";
+
+import { deferredDialog } from "../../components/deferredDialog";
+
+const HostEditorDialog = deferredDialog(
+  () => import("./HostEditorDialog").then((m) => m.HostEditorDialog),
+  { title: "Host" },
+);
+const KeyReferencesDialog = deferredDialog(
+  () => import("./KeyReferencesDialog").then((m) => m.KeyReferencesDialog),
+  { title: "Keys" },
+);
+const GroupDialog = deferredDialog(() => import("./GroupDialog").then((m) => m.GroupDialog), {
+  title: "Group",
+});
+const IdentitiesDialog = deferredDialog(
+  () => import("./IdentitiesDialog").then((m) => m.IdentitiesDialog),
+  { title: "Identities" },
+);
+const ImportDialog = deferredDialog(() => import("./ImportDialog").then((m) => m.ImportDialog), {
+  title: "Import",
+});
+const PortForwardsDialog = deferredDialog(
+  () => import("../portForwards/PortForwardsDialog").then((m) => m.PortForwardsDialog),
+  { title: "Port forwarding" },
+);
 
 export function HostsPanel({
   onOpenKeychain,
@@ -244,7 +263,7 @@ export function HostsPanel({
   // Editing an existing host is scoped to *its* vault rather than the browsed
   // one, so a reference can never be picked from a vault the host is not in.
   // Creating from the vault root has no browsed vault, and an unscoped picker
-  // would let a reference cross vaults — so it falls back to personal.
+  // would let a reference cross vaults â€” so it falls back to personal.
   const editorVaultId = editorHost?.vaultId ?? vaultId ?? PERSONAL_VAULT_ID;
   const inEditorVault = <T extends { vaultId: string }>(items: T[]) =>
     items.filter((item) => item.vaultId === editorVaultId);
@@ -319,7 +338,7 @@ export function HostsPanel({
     },
     // Docker containers on the host. Both shells mount the dialog.
     onDocker: (h: Host) => openDocker(h.id, h.name),
-    // Attaching from here needs no existing session — it opens a new tab
+    // Attaching from here needs no existing session â€” it opens a new tab
     // already inside the workspace.
     onWorkspaces: (h: Host) => openMultiplexer(h.id, h.name),
     runningByHost,
@@ -416,7 +435,7 @@ export function HostsPanel({
               connect(filtered[0]);
             }
           }}
-          placeholder="Search name, host, tag…"
+          placeholder="Search name, host, tagâ€¦"
           aria-label="Search hosts"
           className="h-11 w-full rounded-xl border border-border bg-raised px-4 text-sm outline-none placeholder:text-muted focus:border-accent focus:ring-1 focus:ring-accent md:h-9 md:min-w-0 md:flex-1 md:rounded-lg md:px-3"
         />
@@ -425,7 +444,7 @@ export function HostsPanel({
             type="button"
             onClick={() => openEditor(null)}
             disabled={atVaultRoot}
-            title={atVaultRoot ? "Open a vault first — a host belongs to exactly one." : undefined}
+            title={atVaultRoot ? "Open a vault first â€” a host belongs to exactly one." : undefined}
             className="flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground transition-colors hover:brightness-110 disabled:opacity-50 disabled:hover:brightness-100"
           >
             <Plus size={14} /> Add host
@@ -467,7 +486,7 @@ export function HostsPanel({
                   disabled={atVaultRoot}
                   onSelect={() => setImportOpen(true)}
                 >
-                  Import hosts…
+                  Import hostsâ€¦
                 </MenuItem>
                 {!isMobile && (
                   <MenuItem icon={<Siren size={14} />} onSelect={openFleet}>
@@ -720,7 +739,7 @@ export function HostsPanel({
           <>
             Delete the group{" "}
             <span className="font-medium text-foreground">{deletingGroup?.name}</span>? Its hosts
-            are kept and moved to Ungrouped — only the group is removed.
+            are kept and moved to Ungrouped â€” only the group is removed.
           </>
         }
       />
@@ -749,7 +768,7 @@ function EmptyHosts({ onAdd, onImport }: { onAdd: () => void; onImport: () => vo
           onClick={onImport}
           className="flex items-center justify-center gap-2 rounded-md border border-border px-3 py-1.5 text-sm text-muted hover:text-foreground"
         >
-          <DownloadCloud size={14} /> Import hosts…
+          <DownloadCloud size={14} /> Import hostsâ€¦
         </button>
       </div>
     </div>
@@ -817,7 +836,7 @@ function VaultCard({
         </span>
         <span className="block text-xs text-muted">
           {hostCount} host{hostCount === 1 ? "" : "s"}
-          {groupCount > 0 ? ` · ${groupCount} folder${groupCount === 1 ? "" : "s"}` : ""}
+          {groupCount > 0 ? ` Â· ${groupCount} folder${groupCount === 1 ? "" : "s"}` : ""}
         </span>
       </span>
     </button>
@@ -875,7 +894,7 @@ function FolderCard({
             </span>
             <span className="block text-xs text-muted">
               {containedHosts} host{containedHosts === 1 ? "" : "s"}
-              {subgroups > 0 ? ` · ${subgroups} folder${subgroups === 1 ? "" : "s"}` : ""}
+              {subgroups > 0 ? ` Â· ${subgroups} folder${subgroups === 1 ? "" : "s"}` : ""}
             </span>
           </span>
         </button>
@@ -986,7 +1005,7 @@ function HostRow({
     ...(onWorkspaces
       ? [
           {
-            label: "Workspaces…",
+            label: "Workspacesâ€¦",
             icon: <LayoutGrid size={14} />,
             onSelect: () => onWorkspaces(host),
           } as MenuAction,
@@ -1062,7 +1081,7 @@ function HostRow({
             </span>
             <span className="block truncate text-xs text-muted">
               {address}
-              {vaultName ? ` · ${vaultName}` : ""}
+              {vaultName ? ` Â· ${vaultName}` : ""}
             </span>
           </span>
         </button>
