@@ -15,6 +15,7 @@ export function Modal({
   description,
   children,
   footer,
+  initialFocus,
   size = "md",
 }: {
   open: boolean;
@@ -23,6 +24,7 @@ export function Modal({
   description?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
+  initialFocus?: React.RefObject<HTMLElement | null>;
   size?: "sm" | "md" | "lg" | "xl";
 }) {
   const maxWidth = MAX_WIDTH[size];
@@ -32,6 +34,13 @@ export function Modal({
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" />
         <Dialog.Content
+          onOpenAutoFocus={(event) => {
+            const target = initialFocus?.current;
+            if (!target) return;
+            event.preventDefault();
+            target.focus();
+            if (target instanceof HTMLInputElement) target.select();
+          }}
           className={cn(
             "fixed left-1/2 top-1/2 z-50 flex max-h-[85vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-overlay focus:outline-none",
             maxWidth,

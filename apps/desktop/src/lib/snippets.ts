@@ -103,19 +103,23 @@ export function snippetRunCancel(runId: string): Promise<void> {
 
 /** Extract distinct {{variable}} tokens referenced in a command, in order. */
 export function extractVariables(command: string): string[] {
-  const found: string[] = [];
+  const found = new Set<string>();
   const regex = /\{\{\s*([A-Za-z0-9_-]+)\s*\}\}/g;
   let match: RegExpExecArray | null;
   while ((match = regex.exec(command)) !== null) {
-    if (!found.includes(match[1])) found.push(match[1]);
+    found.add(match[1]);
   }
-  return found;
+  return [...found];
+}
+
+/** Ask once per variable, keeping declared names ahead of undeclared references. */
+export function neededVariables(snippet: Pick<Snippet, "variables" | "command">): string[] {
+  return [...new Set([...snippet.variables, ...extractVariables(snippet.command)])];
 }
 
 /** Replace every {{name}} occurrence with the provided value (missing → ""). */
 export function substituteVariables(command: string, values: Record<string, string>): string {
-  return command.replace(
-    /\{\{\s*([A-Za-z0-9_-]+)\s*\}\}/g,
-    (_, name: string) => values[name] ?? "",
+  return command.replace(/\{\{\s*([A-Za-z0-9_-]+)\s*\}\}/g, (_, name: string) =>
+    Object.prototype.hasOwnProperty.call(values, name) ? values[name] : "",
   );
 }

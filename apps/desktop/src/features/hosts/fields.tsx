@@ -10,6 +10,7 @@ import { cn } from "../../lib/utils";
 
 export function TextField({
   label,
+  inputRef,
   value,
   onChange,
   placeholder,
@@ -20,6 +21,7 @@ export function TextField({
   hint,
 }: {
   label: string;
+  inputRef?: React.Ref<HTMLInputElement>;
   value: string;
   onChange: (value: string) => void;
   placeholder?: string;
@@ -40,6 +42,7 @@ export function TextField({
         {hint}
       </label>
       <input
+        ref={inputRef}
         id={id}
         type={type}
         value={value}

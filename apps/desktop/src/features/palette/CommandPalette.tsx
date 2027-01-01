@@ -1,3 +1,4 @@
+import { acceptsSnippet, selectSnippetSession } from "../snippets/snippetTarget";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -268,6 +269,7 @@ function useCommands(
   const openKeychain = useUiStore((s) => s.openKeychain);
   const openSection = useUiStore((s) => s.openSection);
   const sftpConnect = useSftpStore((s) => s.connect);
+  const snippetSession = useSessionStore(selectSnippetSession);
   const requestSnippet = useSnippetRunStore((s) => s.request);
   const checkForUpdates = useUpdaterStore((s) => s.check);
 
@@ -475,6 +477,7 @@ function useCommands(
     }
 
     for (const snippet of snippets ?? []) {
+      if (!acceptsSnippet(snippetSession, snippet.hostId)) continue;
       commands.push({
         id: `snippet-insert-${snippet.id}`,
         group: "Snippets",
@@ -549,6 +552,7 @@ function useCommands(
     shells,
     profiles,
     hosts,
+    snippetSession,
     snippets,
     tabs,
     activeTabId,
