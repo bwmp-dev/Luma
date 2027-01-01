@@ -1,3 +1,4 @@
+import { watchTabStrip, wheelDistance, revealTab } from "./tabStrip";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -460,14 +461,11 @@ export function TabBar() {
     return leaf ? sessions.find((s) => s.id === leaf.sessionId) : undefined;
   };
 
-  // Keep keyboard-selected tabs visible when the strip overflows. Mouse wheels
-  // usually report vertical deltas, so translate those into horizontal motion
-  // while the pointer is over the tab strip.
+  // Titles, closing tabs and toolbar controls can resize the strip independently.
   useEffect(() => {
-    tabListRef.current
-      ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [activeTabId, terminalActive, activePageTabId]);
+    const strip = tabListRef.current;
+    if (strip) return watchTabStrip(strip);
+  }, [activeTabId, terminalActive, activePageTabId, visibleTabs.length, pageTabs.length]);
 
   // Roving tabindex: the selected tab is the strip's single Tab stop, or the
   // first tab when another screen (hosts, SFTP, …) is showing.
@@ -521,20 +519,17 @@ export function TabBar() {
         return;
     }
     event.preventDefault();
-    target?.focus();
+    if (target && tabListRef.current) {
+      target.focus({ preventScroll: true });
+      revealTab(tabListRef.current, target);
+    }
   };
 
   const scrollTabs = (event: React.WheelEvent<HTMLDivElement>) => {
     const tabList = event.currentTarget;
-    if (
-      tabList.scrollWidth <= tabList.clientWidth ||
-      Math.abs(event.deltaX) >= Math.abs(event.deltaY)
-    ) {
-      return;
-    }
-
-    event.preventDefault();
-    tabList.scrollLeft += event.deltaY;
+    if (tabList.scrollWidth <= tabList.clientWidth) return;
+    const delta = wheelDistance(event, tabList.clientWidth);
+    if (delta) tabList.scrollLeft += delta;
   };
 
   const startTabDrag = (
