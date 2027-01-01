@@ -884,3 +884,74 @@ describe("describeClipboard", () => {
     );
   });
 });
+
+describe("SFTP dispatch limits", () => {
+  it("waits for completion, not the handle, and skips cancelled queued files", async () => {
+    const channels: unknown[] = [];
+    setInvoke((cmd, args) => {
+      if (cmd !== "sftp_upload") throw new Error(cmd);
+      channels.push(args.onProgress);
+      return { transferId: "job-" + channels.length };
+    });
+    upload(Array.from({ length: 6 }, (_, i) => file(i + ".txt")));
+    await flush();
+    expect(channels).toHaveLength(4);
+    expect(transfers().filter((row) => row.phase === "queued")).toHaveLength(2);
+    useSftpStore.getState().cancelTransfer(transfers()[4].transferId);
+    const event = { transferId: "job-1", transferred: 100, total: 100, errorMessage: null };
+    fire(channels[0], { ...event, state: "completed" });
+    await flush();
+    expect(channels).toHaveLength(5);
+    expect(transfers()[4].state).toBe("cancelled");
+    expect(transfers()[5].transferId).toBe("job-5");
+    fire(channels[0], { ...event, state: "running" });
+    expect(transfers()[0].state).toBe("completed");
+    useSftpStore.getState().clearFinished();
+    fire(channels[0], { ...event, state: "completed" });
+    expect(transfers().some((t) => t.transferId === "job-1")).toBe(false);
+  });
+  it("sends one cancellation if the first event beats the handle", async () => {
+    let resolve!: (handle: { transferId: string }) => void;
+    let channel: unknown;
+    const cancelled: unknown[] = [];
+    setInvoke((cmd, args) => {
+      if (cmd === "sftp_cancel") {
+        cancelled.push(args.transferId);
+        return;
+      }
+      channel = args.onProgress;
+      return new Promise<{ transferId: string }>((done) => {
+        resolve = done;
+      });
+    });
+    upload([file("first")]);
+    const id = transfers()[0].transferId;
+    useSftpStore.getState().cancelTransfer(id);
+    useSftpStore.getState().cancelTransfer(id);
+    expect(cancelled).toHaveLength(0);
+    fire(channel, {
+      transferId: "real-id",
+      state: "running",
+      transferred: 10,
+      total: 20,
+      errorMessage: null,
+    });
+    resolve({ transferId: "real-id" });
+    await flush();
+    expect(cancelled).toEqual(["real-id"]);
+    expect(transfers()).toHaveLength(1);
+  });
+  it("reserves destinations while pending and allows another host to use the same path", async () => {
+    let count = 0;
+    setInvoke(() => ({ transferId: "id-" + ++count }));
+    upload([file("a"), file("a")]);
+    upload([file("a")]);
+    upload([file("a")], "other");
+    await flush();
+    expect(count).toBe(2);
+    expect(transfers().filter((t) => t.state === "failed")).toHaveLength(2);
+    useSftpStore.getState().retryTransfer(transfers()[1].transferId);
+    await flush();
+    expect(count).toBe(2);
+  });
+});
