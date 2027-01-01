@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.19.0](https://github.com/bwmp-dev/Luma/compare/v0.18.0...v0.19.0) (2027-01-01)
+
+
+### Features
+
+* add privacy-bounded Aptabase diagnostics ([#44](https://github.com/bwmp-dev/Luma/issues/44)) ([b4ddcf8](https://github.com/bwmp-dev/Luma/commit/b4ddcf87d360516fc59e5a7b77e0917914484603))
+
+
+### Bug Fixes
+
+* **deps:** update Vite+ and ws to clear high-severity pnpm findings ([12b4c8e](https://github.com/bwmp-dev/Luma/commit/12b4c8e4ac24229fb618e2b841554f8ca443d8f9))
+* **deps:** update zbus and zvariant for Cargo audit ([8273196](https://github.com/bwmp-dev/Luma/commit/82731961a7464fa7fac0e12f34d7742052fd3c28))
+* **deps:** upgrade dependencies with known vulnerabilities ([#54](https://github.com/bwmp-dev/Luma/issues/54)) ([f3191e1](https://github.com/bwmp-dev/Luma/commit/f3191e130b6f0d7382a8d0f427a711d816989637))
+* **desktop:** integrate terminal, workspace and SFTP fixes and clear dependency audits ([c3c103d](https://github.com/bwmp-dev/Luma/commit/c3c103d5f7b965fa6e724fe4ae200f767c5bcbc8))
+* **desktop:** keep palette selections stable and reveal overflowing tabs ([2e6d027](https://github.com/bwmp-dev/Luma/commit/2e6d027b48ba861d2aa328e408d01373dec43ec3))
+* **hosts:** index folder contents and keep selection within visible results ([9e77c42](https://github.com/bwmp-dev/Luma/commit/9e77c429ba7869b5279ddc3823002dbb5c112614))
+* **launcher:** keep picks stable and window large host lists ([15b632a](https://github.com/bwmp-dev/Luma/commit/15b632adae8c8d19377b2ace1ebc0d066f9a9c24))
+* make diagnostics expiry test independent of clock epoch ([#46](https://github.com/bwmp-dev/Luma/issues/46)) ([d3f85df](https://github.com/bwmp-dev/Luma/commit/d3f85df121146720ccf98e5e831160d2065741e9))
+* **serial:** retain the selected device across scans and reject stale results ([5b40974](https://github.com/bwmp-dev/Luma/commit/5b4097499e9b321b3fbd105601993474c5277c2d))
+* **sftp:** bound dispatch and allow cancellation before a transfer starts ([cf42c24](https://github.com/bwmp-dev/Luma/commit/cf42c24841227a2462ca43c04d967c00ad45a5f3))
+* **sftp:** preserve path anchors across filtering and validate child names ([d3257c5](https://github.com/bwmp-dev/Luma/commit/d3257c5cb5eeef2fe8ecfce8c88a13387619ae8b))
+* **sftp:** protect local app data and refuse rename collisions ([85b70a1](https://github.com/bwmp-dev/Luma/commit/85b70a10471e7e9409cb7d37b7b8d07a6786847b))
+* **sftp:** recheck destination metadata before replacing a file ([1096264](https://github.com/bwmp-dev/Luma/commit/109626420ca1ef11e1d0f0dfc533e06af94fd233))
+* **snippets:** validate the intended host and terminal launch before writing ([5df35fe](https://github.com/bwmp-dev/Luma/commit/5df35fe4a6aa60bf71dfc10ed75cdca5acd7e396))
+* **ssh:** support saved passwords for interactive authentication ([114d5d2](https://github.com/bwmp-dev/Luma/commit/114d5d21d7a64f03e372d19ae4d88910f31992b0))
+* **terminal:** scope find controls and focus to the requested session ([42db7b6](https://github.com/bwmp-dev/Luma/commit/42db7b6df5acf9cc75479aecab25b0c34aef8b02))
+* **workspace:** preserve pane focus and serialize pending snapshot writes ([1c66c01](https://github.com/bwmp-dev/Luma/commit/1c66c01430e97c716432be13fa78a6a6741af2e3))
+
+
+### Performance Improvements
+
+* **desktop:** defer workspace and host tools until requested ([8e00d3c](https://github.com/bwmp-dev/Luma/commit/8e00d3c0d306286c5a34d40899eb2db44c9574be))
+* **terminal:** load xterm on first use and drop abandoned launches ([674e0f9](https://github.com/bwmp-dev/Luma/commit/674e0f959a1a6bd3b4b05fe8f80232501c96f097))
+
 ## [0.18.0](https://github.com/bwmp-dev/Luma/compare/v0.17.1...v0.18.0) (2026-11-08)
 
 
