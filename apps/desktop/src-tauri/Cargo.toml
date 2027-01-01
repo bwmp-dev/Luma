@@ -125,6 +125,7 @@ tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
 
 [dev-dependencies]
+tempfile = "3"
 pkcs8 = { version = "0.11", features = ["getrandom"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -164,3 +165,6 @@ rsa.opt-level = 3
 salsa20.opt-level = 3
 scrypt.opt-level = 3
 sha2.opt-level = 3
+
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1", features = ["fs"] }
