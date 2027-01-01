@@ -49,6 +49,7 @@ describe("terminalManager spawn races", () => {
       { kind: "local", ref: undefined },
       callbacks(),
     );
+    await vi.waitFor(() => expect(resolveSpawn).toBeDefined());
     // Dispose while the backend spawn is still in flight.
     terminalManager.dispose("disp-1");
     resolveSpawn?.();
@@ -87,6 +88,7 @@ describe("terminalManager spawn races", () => {
       { kind: "local", ref: undefined },
       callbacks(),
     );
+    await vi.waitFor(() => expect(resolveFirst).toBeDefined());
     // Restart before the first spawn resolves: this bumps the generation and
     // installs backend-new.
     const restarted = terminalManager.restart("restart-1");
@@ -781,9 +783,9 @@ describe("terminalManager buffer snapshot", () => {
     terminalManager.dispose("buf-gap");
   });
 
-  it("clears a display session so re-applying a snapshot is idempotent", () => {
+  it("clears a display session so re-applying a snapshot is idempotent", async () => {
     const startIndex = createdTerminals.length;
-    terminalManager.createDisplaySession("disp-reset");
+    terminalManager.createDisplaySession("disp-reset", await import("./terminalRuntime"));
     const term = createdTerminals[startIndex];
     const reset = vi.spyOn(term, "reset");
     const write = vi.spyOn(term, "write");
