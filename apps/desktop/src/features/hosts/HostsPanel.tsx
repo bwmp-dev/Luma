@@ -45,13 +45,7 @@ import { cn } from "../../lib/utils";
 import { ContextMenu, type MenuAction } from "../../components/ContextMenu";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { DistroIcon } from "../../components/DistroIcon";
-import { HostEditorDialog } from "./HostEditorDialog";
 import { MobileHostEditor } from "../mobile/MobileHostEditor";
-import { KeyReferencesDialog } from "./KeyReferencesDialog";
-import { IdentitiesDialog } from "./IdentitiesDialog";
-import { GroupDialog } from "./GroupDialog";
-import { ImportDialog } from "./ImportDialog";
-import { PortForwardsDialog } from "../portForwards/PortForwardsDialog";
 import { useUiStore } from "../../stores/uiStore";
 import { useServerStatsStore } from "../../stores/serverStatsStore";
 import { useTunnelStore } from "../../stores/tunnelStore";
@@ -61,6 +55,31 @@ import { useVaultStore } from "../../stores/vaultStore";
 import { useVaults } from "../../hooks/useVaults";
 import { PERSONAL_VAULT_ID, type Vault } from "../../lib/vaults";
 import { useFleetStore } from "../../stores/fleetStore";
+
+import { deferredDialog } from "../../components/deferredDialog";
+
+const HostEditorDialog = deferredDialog(
+  () => import("./HostEditorDialog").then((m) => m.HostEditorDialog),
+  { title: "Host" },
+);
+const KeyReferencesDialog = deferredDialog(
+  () => import("./KeyReferencesDialog").then((m) => m.KeyReferencesDialog),
+  { title: "Keys" },
+);
+const GroupDialog = deferredDialog(() => import("./GroupDialog").then((m) => m.GroupDialog), {
+  title: "Group",
+});
+const IdentitiesDialog = deferredDialog(
+  () => import("./IdentitiesDialog").then((m) => m.IdentitiesDialog),
+  { title: "Identities" },
+);
+const ImportDialog = deferredDialog(() => import("./ImportDialog").then((m) => m.ImportDialog), {
+  title: "Import",
+});
+const PortForwardsDialog = deferredDialog(
+  () => import("../portForwards/PortForwardsDialog").then((m) => m.PortForwardsDialog),
+  { title: "Port forwarding" },
+);
 
 function matchesQuery(host: Host, q: string): boolean {
   if (!q) return true;
