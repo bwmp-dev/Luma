@@ -444,7 +444,9 @@ export function HostsPanel({
             type="button"
             onClick={() => openEditor(null)}
             disabled={atVaultRoot}
-            title={atVaultRoot ? "Open a vault first â€” a host belongs to exactly one." : undefined}
+            title={
+              atVaultRoot ? "Open a vault first â€” a host belongs to exactly one." : undefined
+            }
             className="flex items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground transition-colors hover:brightness-110 disabled:opacity-50 disabled:hover:brightness-100"
           >
             <Plus size={14} /> Add host
