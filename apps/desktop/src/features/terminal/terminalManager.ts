@@ -1,16 +1,9 @@
-import {
-  Terminal,
-  type IBufferCell,
-  type IDecoration,
-  type IMarker,
-  type ITheme,
-} from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import { SearchAddon } from "@xterm/addon-search";
-import { WebLinksAddon } from "@xterm/addon-web-links";
+import { highlightLimit, startSearch, type SearchResult } from "./terminalSearch";
+import type { Terminal, IBufferCell, IDecoration, IMarker, ITheme } from "@xterm/xterm";
+import type { FitAddon } from "@xterm/addon-fit";
+import type { SearchAddon } from "@xterm/addon-search";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { openTerminalLink } from "./terminalLinks";
-import "@xterm/xterm/css/xterm.css";
 
 import {
   cellSpan,
@@ -109,7 +102,7 @@ export type ManagedSpawnResult = { sessionId: string; title: string };
 
 /** Message of the sentinel error thrown by spawnBackend when a spawn attempt is
  * abandoned: the session was disposed mid-spawn, or a newer restart superseded
- * this attempt. Callers (the session store) treat it as a non-error — the
+ * this attempt. Callers (the session store) treat it as a non-error â€” the
  * winning attempt (or disposal) owns the session's final state. */
 export const SPAWN_ABANDONED = "luma:spawn-abandoned";
 
@@ -204,7 +197,7 @@ const bundledTerminalFontReady =
  *
  * There is no second terminal behind a preview: the card is handed the
  * session's OWN xterm element, scaled down by a CSS transform. A preview
- * therefore cannot drift from the terminal it shows — it is that terminal, with
+ * therefore cannot drift from the terminal it shows â€” it is that terminal, with
  * the same buffer, grid, renderer and glyphs. The lease records what the card
  * needs to keep that element scaled and anchored, and marks the session as one
  * whose grid must not be refit: the card's box is not the terminal's box.
@@ -225,8 +218,8 @@ type PreviewLease = {
   /** Drops the output subscription that drives those refits. */
   unsubscribe: () => void;
   /** `disableStdin` as the session had it before the lease. A parked terminal is
-   * decorative, so it is made read-only for the duration — nothing on a preview
-   * card may reach the PTY — and this is restored on release. */
+   * decorative, so it is made read-only for the duration â€” nothing on a preview
+   * card may reach the PTY â€” and this is restored on release. */
   stdinDisabled: boolean;
 };
 
@@ -283,7 +276,7 @@ type SessionCallbacks = {
   }) => void;
   onSshProgress: (stage: "starting" | "network" | "host-key" | "authentication" | "ready") => void;
   /** Detected remote OS for an authenticated SSH session (drives the tab distro
-   * logo). Metadata only — never terminal bytes. */
+   * logo). Metadata only â€” never terminal bytes. */
   onRemoteOs: (osId: SshRemoteOsId, prettyName: string | null) => void;
 };
 
@@ -335,14 +328,14 @@ type ManagedSession = {
   /** A one-shot sticky modifier armed from the mobile accessory bar (Ctrl/Alt).
    * The NEXT user-typed chunk is transformed into the matching control/meta
    * sequence and the modifier releases. Null when no modifier is armed. Metadata
-   * only — the transform runs on the byte path but never crosses into React. */
+   * only â€” the transform runs on the byte path but never crosses into React. */
   pendingModifier: "ctrl" | "alt" | null;
   /** Notified (once) when an armed pendingModifier is consumed by typed input, so
    * the accessory bar can drop its visual "sticky" highlight. */
   onModifierConsumed: (() => void) | null;
   /** Collaboration output tap. When set, every chunk of backend output (the same
    * bytes written into xterm) is ALSO handed to this observer so the collab
-   * client can encrypt + broadcast it to a room. Bytes flow manager → tap
+   * client can encrypt + broadcast it to a room. Bytes flow manager â†’ tap
    * directly and never cross into React state. Null when the session is not
    * being shared. */
   outputTap: ((data: Uint8Array) => void) | null;
@@ -372,7 +365,7 @@ const SSH_REVEAL_DELAY_MS = 750;
 const BACKEND_RESIZE_DEBOUNCE_MS = 100;
 
 /** Smallest scale a preview will shrink to. Below this the terminal stops being
- * readable, so a very wide grid is clipped at the right edge instead — the start
+ * readable, so a very wide grid is clipped at the right edge instead â€” the start
  * of each line, which is where the prompt and command live. A scale rather than
  * a pixel floor, so a reader who has picked a larger terminal font gets a
  * proportionally larger preview: 0.35 is ~5px at the default 14. */
@@ -394,7 +387,8 @@ const sessions = new Map<string, ManagedSession>();
 // A pane can mount before its asynchronous backend/session setup has created
 // the xterm instance. Remember that host so createSession can complete the
 // initial attachment instead of requiring a tab/view switch to remount it.
-const pendingHosts = new Map<string, HTMLElement>();
+type AttachOptions = { focus?: boolean; accelerated?: boolean; fit?: boolean };
+const pendingHosts = new Map<string, { host: HTMLElement; options: AttachOptions }>();
 
 let config: ManagerConfig = {
   fontSize: 14,
@@ -406,7 +400,7 @@ let config: ManagerConfig = {
 
 /** An explicit color-scheme override selected in Appearance settings, or null to
  * follow the app light/dark mode (see applyTerminalStyle / currentTheme). This is
- * device-local styling state — never terminal bytes and never React state. */
+ * device-local styling state â€” never terminal bytes and never React state. */
 let schemeOverride: ITheme | null = null;
 
 function isMac(): boolean {
@@ -428,7 +422,7 @@ function currentTheme(): ITheme {
  * CURRENT grid (`round(deviceCellHeight * rows / dpr) / rows`), so that figure
  * carries a rounding error that shrinks as rows grow. At fractional DPRs the
  * error can understate the true cell height enough that the chosen row count
- * renders a few pixels past the container — xterm sizes .xterm-screen from its
+ * renders a few pixels past the container â€” xterm sizes .xterm-screen from its
  * own exact math, and the overflow lands on the last line.
  *
  * Comparing the rendered height against the container after the fact catches
@@ -461,7 +455,7 @@ function dropOverflowingRow(session: ManagedSession): void {
  *
  * Run after a global style change has been applied to the sessions themselves: a
  * font change alters cell metrics, so the rendering a card is scaling just
- * changed shape while the card's own box did not — which nothing else would
+ * changed shape while the card's own box did not â€” which nothing else would
  * notice.
  */
 function notifyPreviews(): void {
@@ -476,8 +470,8 @@ function notifyPreviews(): void {
  * the newest output is what the card shows.
  *
  * The transform sits on the .xterm element, so xterm keeps laying out and
- * rasterizing at the terminal's real grid and font — through the very WebGL
- * renderer the terminal is drawn with, because this IS the terminal — and only
+ * rasterizing at the terminal's real grid and font â€” through the very WebGL
+ * renderer the terminal is drawn with, because this IS the terminal â€” and only
  * the finished rendering is shrunk. That is what makes the card a photograph of
  * the session rather than a second, smaller terminal.
  *
@@ -521,7 +515,7 @@ function clearPreviewScale(session: ManagedSession): void {
  * a fifty-row screen leaves forty of them empty, and a preview card anchored on
  * the grid would faithfully photograph the emptiness. Anchoring here instead
  * puts the newest output against the bottom of the card whether or not the
- * session has filled its screen — the same lines a reader sees at a glance on
+ * session has filled its screen â€” the same lines a reader sees at a glance on
  * the full-screen terminal.
  *
  * Never reported above the cursor row, which is where the next output lands even
@@ -540,7 +534,7 @@ function lastContentRow(term: Terminal): number {
 
 /** Pixel size of the grid a terminal currently renders, or null before it has
  * been opened into the DOM. Measured off `.xterm-screen`, which xterm sizes from
- * its own exact cell metrics — so this is cols×rows in real pixels. Includes any
+ * its own exact cell metrics â€” so this is colsÃ—rows in real pixels. Includes any
  * preview scale, since it is measured through the transform. */
 function renderedGridSize(session: ManagedSession): { width: number; height: number } | null {
   const screen = session.term.element?.querySelector<HTMLElement>(".xterm-screen");
@@ -618,7 +612,7 @@ function enqueueInput(session: ManagedSession, data: string): void {
 
 /**
  * Route user input (keystrokes / paste) from the focused terminal: send it to
- * this session, and — when the session is broadcasting — fan the SAME bytes out
+ * this session, and â€” when the session is broadcasting â€” fan the SAME bytes out
  * to every other group member through each member's own coalescing lane. Only
  * the focused pane ever produces onData, so this reliably originates from the
  * pane the user is typing into; the originating pane receives the data exactly
@@ -628,7 +622,7 @@ function enqueueInput(session: ManagedSession, data: string): void {
  */
 /** Apply a one-shot sticky modifier (from the mobile accessory bar) to the first
  * character of a typed chunk, returning the transformed data. Ctrl maps a letter
- * to its control code (a→\x01 … z→\x1a, plus the common @[\]^_ range); Alt/Meta
+ * to its control code (aâ†’\x01 â€¦ zâ†’\x1a, plus the common @[\]^_ range); Alt/Meta
  * prefixes ESC. Non-mappable keys under Ctrl pass through unchanged. */
 export function applyModifier(mod: "ctrl" | "alt", data: string): string {
   if (!data) return data;
@@ -646,7 +640,7 @@ export function applyModifier(mod: "ctrl" | "alt", data: string): string {
 function routeUserInput(session: ManagedSession, data: string): void {
   // Display-only (shared-terminal viewer/controller) sessions have no backend
   // PTY: forward typed input to the collab client, which encrypts it as a
-  // terminal.input event for the owner (only when this member holds control —
+  // terminal.input event for the owner (only when this member holds control â€”
   // onInput is null for viewers without a lease, making them read-only).
   if (session.display) {
     session.onInput?.(data);
@@ -743,7 +737,7 @@ function installKeyHandlers(session: ManagedSession): void {
       return false;
     }
     // App-level chords (new tab, split, close pane, command palette, prompt
-    // jumps, …) must not reach the shell. The set is derived from the keymap
+    // jumps, â€¦) must not reach the shell. The set is derived from the keymap
     // registry (see setAppChords) so rebinding an action keeps this pass-through
     // correct. Returning false lets the event bubble to the global window
     // handler in Layout without inserting anything at the prompt.
@@ -818,7 +812,7 @@ function handleOsc133(session: ManagedSession, data: string): void {
     }
     case "C": {
       // Command output start: attach an output marker to the current cycle. Some
-      // shells emit C without a preceding A — start a mark in that case.
+      // shells emit C without a preceding A â€” start a mark in that case.
       const marker = term.registerMarker(0);
       if (!marker) return;
       const current = lastLiveMark(session);
@@ -1014,7 +1008,7 @@ async function spawnBackend(sessionId: string): Promise<ManagedSpawnResult> {
 
   /* Session output, verbatim. Nothing is scraped out of it and nothing is
    * inserted into it: what the backend sends is what the terminal shows. The
-   * collaboration tap gets the SAME bytes (manager → tap directly; they never
+   * collaboration tap gets the SAME bytes (manager â†’ tap directly; they never
    * enter React state), so a room mirrors exactly what the local screen does. */
   const handleData = (data: Uint8Array | string) => {
     term.write(data);
@@ -1040,7 +1034,7 @@ async function spawnBackend(sessionId: string): Promise<ManagedSpawnResult> {
 
   /* Connection state the backend reports out of band. None of it is in the
    * output, so there is nothing to scrape and nothing a remote host can print
-   * to fake it — including the screen reset at the authentication boundary,
+   * to fake it â€” including the screen reset at the authentication boundary,
    * which arrives as ordinary terminal bytes at exactly the right point. */
   const handleControl = (event: SshControlEvent) => {
     switch (event.kind) {
@@ -1149,6 +1143,10 @@ async function spawnBackend(sessionId: string): Promise<ManagedSpawnResult> {
   return result;
 }
 
+type Runtime = typeof import("./terminalRuntime");
+let runtime: Runtime | undefined;
+const loading = new Map<string, symbol>();
+
 export const terminalManager = {
   configure(partial: Partial<ManagerConfig>): void {
     const previous = config;
@@ -1175,7 +1173,7 @@ export const terminalManager = {
    * the config new sessions inherit. Each key is optional so a single setting can
    * be changed in isolation:
    *  - `scheme`: an explicit xterm theme to override the light/dark default, or
-   *    null to follow the app mode (AUTO). Presence of the key is what matters —
+   *    null to follow the app mode (AUTO). Presence of the key is what matters â€”
    *    passing `scheme: null` clears an override; omitting it leaves it untouched.
    *  - `fontFamily`: a CSS font stack; empty/whitespace falls back to the default.
    *  - `fontSize`: point size (already validated/clamped by the caller).
@@ -1200,7 +1198,7 @@ export const terminalManager = {
       if (style.fontSize !== undefined) session.term.options.fontSize = config.fontSize;
       // Font changes alter cell metrics, so the grid must be refit; a scheme-only
       // change does not, but refitting is cheap and safe. A previewed session is
-      // declined by fitSession — its card refits instead, via notifyPreviews.
+      // declined by fitSession â€” its card refits instead, via notifyPreviews.
       if (style.fontFamily !== undefined || style.fontSize !== undefined) {
         this.fitSession(session.id);
       }
@@ -1224,7 +1222,7 @@ export const terminalManager = {
 
   /** The current BACKEND session id (what pty_spawn / ssh_spawn returned) for a
    * managed session, or null when it has not spawned, has exited, or is unknown.
-   * This is the id the session-logging commands expect — never the store's
+   * This is the id the session-logging commands expect â€” never the store's
    * session id. It changes on every restart, so callers must not cache it. */
   getBackendId(sessionId: string): string | null {
     return sessions.get(sessionId)?.backendId ?? null;
@@ -1312,7 +1310,7 @@ export const terminalManager = {
   },
 
   /** Lightweight metadata for this session's live command marks (oldest first).
-   * Metadata only — markers/decorations never cross into React. */
+   * Metadata only â€” markers/decorations never cross into React. */
   getCommandMarks(sessionId: string): CommandMarkInfo[] {
     const session = sessions.get(sessionId);
     if (!session) return [];
@@ -1383,6 +1381,19 @@ export const terminalManager = {
     descriptor: SpawnDescriptor,
     callbacks: SessionCallbacks,
   ): Promise<ManagedSpawnResult> {
+    // A cold import can outlive its tab. A later attempt with the same
+    // ID also owns a distinct token, so an abandoned one never spawns.
+    if (!runtime) {
+      const token = Symbol();
+      loading.set(sessionId, token);
+      try {
+        runtime = await import("./terminalRuntime");
+        if (loading.get(sessionId) !== token) throw new Error(SPAWN_ABANDONED);
+      } finally {
+        if (loading.get(sessionId) === token) loading.delete(sessionId);
+      }
+    }
+    const { Terminal, FitAddon, SearchAddon, WebLinksAddon } = runtime;
     // Resolve the configured default shell for local sessions launched without
     // an explicit ref (the + button / Ctrl+Shift+T).
     const resolved: SpawnDescriptor =
@@ -1399,7 +1410,7 @@ export const terminalManager = {
       theme: currentTheme(),
     });
     const fit = new FitAddon();
-    const search = new SearchAddon();
+    const search = new SearchAddon({ highlightLimit });
     term.loadAddon(fit);
     term.loadAddon(search);
     term.loadAddon(new WebLinksAddon(openTerminalLink));
@@ -1462,7 +1473,7 @@ export const terminalManager = {
     const pendingHost = pendingHosts.get(sessionId);
     if (pendingHost) {
       pendingHosts.delete(sessionId);
-      this.attach(sessionId, pendingHost);
+      this.attach(sessionId, pendingHost.host, pendingHost.options);
     }
 
     try {
@@ -1478,7 +1489,7 @@ export const terminalManager = {
   /** Replace a session's spawn descriptor before a restart. Used by the store's
    * Mosh auto-fallback: a failed "mosh" attempt is retried as plain "ssh" on the
    * SAME managed session so the pane and xterm instance are preserved. Metadata
-   * only — never terminal bytes. */
+   * only â€” never terminal bytes. */
   setDescriptor(sessionId: string, descriptor: SpawnDescriptor): void {
     const session = sessions.get(sessionId);
     if (session) session.descriptor = descriptor;
@@ -1487,7 +1498,7 @@ export const terminalManager = {
   /**
    * Mount the terminal into a host element (tab activation).
    *
-   * `focus: false` is for a surface that must not take focus when it appears —
+   * `focus: false` is for a surface that must not take focus when it appears â€”
    * a preview card, which would otherwise pull focus off the screen it sits on
    * (and, on mobile, could raise the soft keyboard). `accelerated: false` keeps
    * it off the WebGL renderer. `fit: false` leaves the grid alone instead of
@@ -1495,16 +1506,12 @@ export const terminalManager = {
    * sized for and is scaled into its card by fitPreview, so fitting it to the
    * card is exactly what would break the preview.
    */
-  attach(
-    sessionId: string,
-    host: HTMLElement,
-    options: { focus?: boolean; accelerated?: boolean; fit?: boolean } = {},
-  ): void {
+  attach(sessionId: string, host: HTMLElement, options: AttachOptions = {}): void {
     const takeFocus = options.focus !== false;
     const autoFit = options.fit !== false;
     const session = sessions.get(sessionId);
     if (!session) {
-      pendingHosts.set(sessionId, host);
+      pendingHosts.set(sessionId, { host, options });
       return;
     }
     pendingHosts.delete(sessionId);
@@ -1520,7 +1527,7 @@ export const terminalManager = {
       //
       // A preview card is not an exception: it holds a real session, whose
       // context it already owns wherever it is shown. That is why previewing
-      // costs no extra WebGL contexts — the scarce resource a webview rations —
+      // costs no extra WebGL contexts â€” the scarce resource a webview rations â€”
       // and why a card is rasterized by the same renderer as the full screen.
       if (options.accelerated !== false) void loadWebgl(session.term);
 
@@ -1537,9 +1544,10 @@ export const terminalManager = {
     // 80-column grid, leaving right-aligned prompt segments stranded near the
     // middle even after a later resize.
     if (autoFit) this.fitSession(sessionId);
+    if (takeFocus) session.term.focus();
     requestAnimationFrame(() => {
       if (autoFit) this.fitSession(sessionId);
-      if (takeFocus) session.term.focus();
+
       // Re-appending a terminal element detaches and reconnects its canvases;
       // under the WebGL renderer the drawing buffer is cleared on detach, so an
       // idle session (no new output) would stay blank until it next writes.
@@ -1569,7 +1577,7 @@ export const terminalManager = {
     if (!session?.term.element?.isConnected) return;
     // A previewed session is parked in a card that is nothing like the screen its
     // PTY is sized for. Fitting it there would re-wrap the output and resize the
-    // shell to the card; the card fits by scaling the rendering — see fitPreview.
+    // shell to the card; the card fits by scaling the rendering â€” see fitPreview.
     if (session.preview) return;
     try {
       session.fit.fit();
@@ -1626,7 +1634,7 @@ export const terminalManager = {
 
   /**
    * The buffer cell under a viewport point, or null when the point misses the
-   * grid. Measured off `.xterm-screen`, which xterm sizes to exactly cols×rows,
+   * grid. Measured off `.xterm-screen`, which xterm sizes to exactly colsÃ—rows,
    * so this stays correct through any preview transform.
    */
   cellAtPoint(sessionId: string, clientX: number, clientY: number): Cell | null {
@@ -1655,8 +1663,8 @@ export const terminalManager = {
   },
 
   /**
-   * Select whatever `cell` sits inside — the whole URL when it is part of one,
-   * otherwise the whitespace-delimited run — following wrapped rows so a URL
+   * Select whatever `cell` sits inside â€” the whole URL when it is part of one,
+   * otherwise the whitespace-delimited run â€” following wrapped rows so a URL
    * broken across lines still comes out whole.
    */
   selectAt(sessionId: string, cell: Cell): void {
@@ -1785,7 +1793,7 @@ export const terminalManager = {
   },
 
   /** Reply to an interactive SSH CREDENTIAL prompt (password / private-key
-   * passphrase) by writing it to the PTY. Host-key trust is NOT handled here —
+   * passphrase) by writing it to the PTY. Host-key trust is NOT handled here â€”
    * it goes through the store's backend preflight before spawn. */
   answerSshPrompt(sessionId: string, value: string): void {
     const session = sessions.get(sessionId);
@@ -1795,11 +1803,11 @@ export const terminalManager = {
 
   /**
    * Restart a session's backend, keeping the same xterm instance. By default the
-   * terminal is fully reset (cleared scrollback + marks) — this is the manual
+   * terminal is fully reset (cleared scrollback + marks) â€” this is the manual
    * "Reconnect/Restart" path. Pass `{ preserveBuffer: true }` for auto-reconnect:
    * the existing scrollback is kept and a dim separator line is written so the
    * user sees continuity across the reconnect, and `reconnectAttempt` labels that
-   * separator (e.g. "— reconnecting (attempt 2) —").
+   * separator (e.g. "â€” reconnecting (attempt 2) â€”").
    */
   async restart(
     sessionId: string,
@@ -1824,14 +1832,19 @@ export const terminalManager = {
       // a continuation of the same pane rather than a wiped terminal.
       const label =
         options.reconnectAttempt && options.reconnectAttempt > 0
-          ? `— reconnecting (attempt ${options.reconnectAttempt}) —`
-          : "— reconnecting —";
+          ? `â€” reconnecting (attempt ${options.reconnectAttempt}) â€”`
+          : "â€” reconnecting â€”";
       session.term.write(`\r\n\x1b[2m${label}\x1b[0m\r\n`);
     } else {
       clearMarks(session);
       session.term.reset();
     }
     return spawnBackend(sessionId);
+  },
+
+  startSearch(sessionId: string, onResult: (result: SearchResult) => void) {
+    const session = sessions.get(sessionId);
+    return session && startSearch(session, onResult);
   },
 
   findNext(sessionId: string, query: string, incremental = false): void {
@@ -1850,7 +1863,7 @@ export const terminalManager = {
    * Define (or redefine) the broadcast group for a tab: every listed session
    * that exists becomes a member, and input typed into any one of them fans out
    * to the others (see routeUserInput). React is the single source of truth for
-   * membership — it recomputes the member list on toggle, per-pane exclude,
+   * membership â€” it recomputes the member list on toggle, per-pane exclude,
    * split, and close, then pushes it here. Passing fewer than two live members
    * disbands the group. Callers pass the COMPLETE desired membership; any session
    * dropped from a previously larger group is detached automatically.
@@ -1890,7 +1903,7 @@ export const terminalManager = {
    * Install a collaboration output tap on a live backend session: every chunk of
    * output bytes written into xterm is also delivered to `tap` so the collab
    * client can encrypt + broadcast it. No-op for a display-only session (it has
-   * no backend output to tap). Bytes flow manager → tap directly and never enter
+   * no backend output to tap). Bytes flow manager â†’ tap directly and never enter
    * React state.
    */
   setOutputTap(sessionId: string, tap: (data: Uint8Array) => void): void {
@@ -1937,6 +1950,7 @@ export const terminalManager = {
    */
   createDisplaySession(
     sessionId: string,
+    { Terminal, FitAddon, SearchAddon, WebLinksAddon }: Runtime,
     options: {
       onInput?: (data: string) => void;
       /** Notified when this display terminal's grid is refit (window resize).
@@ -1957,7 +1971,7 @@ export const terminalManager = {
       theme: currentTheme(),
     });
     const fit = new FitAddon();
-    const search = new SearchAddon();
+    const search = new SearchAddon({ highlightLimit });
     term.loadAddon(fit);
     term.loadAddon(search);
     term.loadAddon(new WebLinksAddon(openTerminalLink));
@@ -2015,12 +2029,12 @@ export const terminalManager = {
     const pendingHost = pendingHosts.get(sessionId);
     if (pendingHost) {
       pendingHosts.delete(sessionId);
-      this.attach(sessionId, pendingHost);
+      this.attach(sessionId, pendingHost.host, pendingHost.options);
     }
   },
 
   /**
-   * Park a live session's terminal in a preview card — how the mobile
+   * Park a live session's terminal in a preview card â€” how the mobile
    * Connections list shows what each open session is doing.
    *
    * There is no mirror and no copy. The card is handed the session's OWN xterm
@@ -2029,7 +2043,7 @@ export const terminalManager = {
    * glyphs, the same cursor, the same theme. A copy would have to reproduce the
    * source's wrap points, alternate-screen state and scroll region to stay
    * honest, and would still rasterize through a second renderer with its own
-   * font fallback — showing the terminal itself cannot diverge from it.
+   * font fallback â€” showing the terminal itself cannot diverge from it.
    *
    * This is safe because the mobile shell never renders one session in two
    * places at once: the full-screen view and the Connections list swap, so the
@@ -2037,7 +2051,7 @@ export const terminalManager = {
    * release before the full-screen pane attaches.
    *
    * While leased, the session is read-only (`disableStdin`, restored on release)
-   * so nothing on a decorative card can reach the PTY, and its grid is frozen —
+   * so nothing on a decorative card can reach the PTY, and its grid is frozen â€”
    * `fitSession` refuses to fit a card-sized box onto a terminal whose shell is
    * sized for the whole screen.
    *
@@ -2045,14 +2059,14 @@ export const terminalManager = {
    * @param host The card element to park it in. Must clip its overflow and
    * establish a containing block: the element is positioned inside it.
    * @returns a release that hands the element back and restores the session.
-   * No-ops for a session the manager does not know yet — one still connecting;
-   * the caller retries when its status changes — and for one already leased.
+   * No-ops for a session the manager does not know yet â€” one still connecting;
+   * the caller retries when its status changes â€” and for one already leased.
    */
   previewSession(
     sessionId: string,
     host: HTMLElement,
     options: {
-      /** Called whenever the card needs to re-fit — new output, or an
+      /** Called whenever the card needs to re-fit â€” new output, or an
        * Appearance font change. The caller re-runs fitPreview. */
       onChange?: () => void;
     } = {},
@@ -2072,8 +2086,8 @@ export const terminalManager = {
       stdinDisabled: session.term.options.disableStdin === true,
     };
     session.term.options.disableStdin = true;
-    // fit: false — the card's box is not the terminal's box, and fitting to it
-    // would re-wrap the output and resize the shell. focus: false — a decorative
+    // fit: false â€” the card's box is not the terminal's box, and fitting to it
+    // would re-wrap the output and resize the shell. focus: false â€” a decorative
     // card must not pull focus off the screen it sits on.
     this.attach(sessionId, host, { focus: false, fit: false });
     return () => {
@@ -2089,7 +2103,7 @@ export const terminalManager = {
   },
 
   /** The background the terminal currently renders on, for a surface that has to
-   * extend it — a preview card is wider or taller than the grid it holds, and
+   * extend it â€” a preview card is wider or taller than the grid it holds, and
    * anything but the terminal's own background there reads as a border around
    * the output rather than as part of it. */
   terminalBackground(): string {
@@ -2108,7 +2122,7 @@ export const terminalManager = {
    * reshaping it.
    *
    * The session keeps the grid and font its shell is running under, so xterm
-   * lays out and rasterizes precisely what the full-screen terminal does — same
+   * lays out and rasterizes precisely what the full-screen terminal does â€” same
    * cell metrics, same wrap points, same glyph fallback, same renderer. A CSS
    * transform then shrinks that finished rendering onto the card. This is what
    * "1:1" means: the card holds a photograph of the terminal, not a second
@@ -2116,8 +2130,8 @@ export const terminalManager = {
    * differently and wrap somewhere else.
    *
    * The scale comes from width alone, because columns decide every wrap point
-   * and so must fit. The grid is then almost always taller than the card — a
-   * phone session is tall and narrow while its card is short and wide — so the
+   * and so must fit. The grid is then almost always taller than the card â€” a
+   * phone session is tall and narrow while its card is short and wide â€” so the
    * element is anchored to the card's BOTTOM and clipped: the card shows the
    * most recent rows, which is what it is read for. Demanding the height fit too
    * would drive the scale to the floor, and trimming rows would resize the
@@ -2170,7 +2184,7 @@ export const terminalManager = {
     // would leave a band of clipped glyphs along the top edge, which reads as a
     // rendering fault rather than as a cropped terminal. Rounding up hides that
     // row outright and leaves under a row of the terminal's own background below
-    // the last line instead — the way a session with a spare line looks anyway.
+    // the last line instead â€” the way a session with a spare line looks anyway.
     const rowHeight = cellHeight * scale;
     const overflow = contentHeight * scale - availableHeight;
     const offsetY = overflow <= 0 ? 0 : -Math.ceil(overflow / rowHeight) * rowHeight;
@@ -2206,6 +2220,7 @@ export const terminalManager = {
   },
 
   dispose(sessionId: string): void {
+    loading.delete(sessionId);
     pendingHosts.delete(sessionId);
     const session = sessions.get(sessionId);
     if (!session) return;

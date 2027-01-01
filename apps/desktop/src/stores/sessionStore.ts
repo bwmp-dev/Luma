@@ -1,3 +1,4 @@
+import { useCapabilityStore } from "./capabilityStore";
 import { create } from "zustand";
 import type {
   PaneNode,
@@ -496,7 +497,11 @@ function makeCallbacks(set: SetFn, get: () => SessionState, id: string) {
           : {};
       }),
     onExit: (exit: SessionExit) => handleSessionExit(set, get, id, exit),
-    onSearchRequested: () => useUiStore.getState().setTerminalSearchOpen(true),
+    onSearchRequested: () => {
+      const ui = useUiStore.getState();
+      if (useCapabilityStore.getState().capabilities.isMobile) ui.setTerminalSearchOpen(true);
+      else ui.openTerminalSearch(id);
+    },
     onSshAuthenticated: () => {
       // A successful (re)connection ends any reconnect run and resets its
       // counter, so a later drop starts its backoff schedule from the top.
@@ -1462,12 +1467,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     for (const snapTab of snapshot.tabs) {
       const root = buildRestoredNode(snapTab.root, newSessions, launches);
-      const firstLeaf = collectLeaves(root)[0];
-      if (!firstLeaf) continue;
+      const leaves = collectLeaves(root);
+      const selected = leaves[snapTab.activePaneIndex ?? 0] ?? leaves[0];
+      if (!selected) continue;
       newTabs.push({
         id: crypto.randomUUID(),
         root,
-        activePaneId: firstLeaf.id,
+        activePaneId: selected.id,
       });
     }
     if (newTabs.length === 0) return;

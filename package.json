@@ -48,7 +48,7 @@
     "release:android": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/android-release.ps1"
   },
   "devDependencies": {
-    "vite-plus": "1.10.0"
+    "vite-plus": "1.12.0"
   },
   "packageManager": "pnpm@11.20.0"
 }

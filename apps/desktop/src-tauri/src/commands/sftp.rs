@@ -90,8 +90,8 @@ pub async fn local_drives() -> Result<Vec<String>> {
 
 #[tauri::command]
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-pub async fn local_mkdir(path: String) -> Result<()> {
-    sftp::local_mkdir(path).await
+pub async fn local_mkdir(state: State<'_, AppState>, path: String) -> Result<()> {
+    sftp::local_mkdir(path, state.app_data_dir.clone()).await
 }
 
 #[tauri::command]

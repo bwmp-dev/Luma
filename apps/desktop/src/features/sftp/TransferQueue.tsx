@@ -109,7 +109,17 @@ function TransferRow({
   onRetry: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const chip = STATE_CHIP[record.state] ?? STATE_CHIP.running;
+  const chip =
+    record.state === "running" && (record.cancelRequested || record.phase)
+      ? {
+          ...STATE_CHIP.running,
+          label: record.cancelRequested
+            ? "Cancelling"
+            : record.phase === "queued"
+              ? "Queued"
+              : "Starting",
+        }
+      : STATE_CHIP[record.state];
   const indeterminate = record.total === null;
   const percent =
     record.total && record.total > 0
@@ -126,8 +136,8 @@ function TransferRow({
   const omitted = failedEntries + skippedEntries - record.entries.length;
   const resumed = record.resumedFrom != null && record.resumedFrom > 0;
   // Backend-known transfers resume their incomplete entries via sftp_retry;
-  // synthetic pre-start failures ("failed-…") re-run the whole job instead.
-  const isResumable = !record.transferId.startsWith("failed-");
+  // synthetic pre-start failures ("pending-…") re-run the whole job instead.
+  const isResumable = !record.transferId.startsWith("pending-");
 
   return (
     <li className="rounded-md px-2 py-1.5 text-xs hover:bg-raised">
@@ -238,6 +248,7 @@ function TransferRow({
           <button
             type="button"
             onClick={onCancel}
+            disabled={record.cancelRequested}
             aria-label={`Cancel transfer of ${record.name}`}
             title="Cancel"
             className="shrink-0 rounded p-1 text-muted hover:text-danger"

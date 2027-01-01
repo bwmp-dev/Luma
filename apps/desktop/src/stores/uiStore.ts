@@ -48,6 +48,9 @@ type UiState = {
   openServerStats: () => void;
   /** Show foreground health checks across favorite hosts. */
   openFleet: () => void;
+  terminalSearch: { sessionId: string } | null;
+  openTerminalSearch: (sessionId: string) => void;
+  closeTerminalSearch: () => void;
   terminalSearchOpen: boolean;
   setTerminalSearchOpen: (open: boolean) => void;
   /** Mobile terminal selection mode: one finger drags out a text selection
@@ -167,16 +170,20 @@ export const useUiStore = create<UiState>((set) => ({
   navOpen: false,
   toggleNav: () => set((state) => ({ navOpen: !state.navOpen })),
   openNav: () => set({ navOpen: true }),
-  selectSection: (section) => set({ mainView: section }),
-  openSection: (section) => set({ mainView: section }),
-  showTerminal: () => set({ mainView: "terminal", activePageTabId: null }),
+  selectSection: (section) => set({ terminalSearch: null, mainView: section }),
+  openSection: (section) => set({ terminalSearch: null, mainView: section }),
+  showTerminal: () => set({ terminalSearch: null, mainView: "terminal", activePageTabId: null }),
   openSettings: () => useUiStore.getState().openPageTab("settings"),
-  openKeychain: () => set({ mainView: "keychain" }),
-  openKnownHosts: () => set({ mainView: "known-hosts" }),
-  openServerStats: () => set({ mainView: "server-stats" }),
-  openFleet: () => set({ mainView: "fleet" }),
+  openKeychain: () => set({ terminalSearch: null, mainView: "keychain" }),
+  openKnownHosts: () => set({ terminalSearch: null, mainView: "known-hosts" }),
+  openServerStats: () => set({ terminalSearch: null, mainView: "server-stats" }),
+  openFleet: () => set({ terminalSearch: null, mainView: "fleet" }),
+  terminalSearch: null,
+  openTerminalSearch: (sessionId) =>
+    set({ terminalSearch: { sessionId }, mainView: "terminal", activePageTabId: null }),
+  closeTerminalSearch: () => set({ terminalSearch: null }),
   terminalSearchOpen: false,
-  setTerminalSearchOpen: (open) => set({ terminalSearchOpen: open }),
+  setTerminalSearchOpen: (open) => set({ terminalSearchOpen: open, terminalSearch: null }),
   terminalSelectMode: false,
   setTerminalSelectMode: (on) => set({ terminalSelectMode: on }),
   pageTabs: [],
@@ -185,6 +192,7 @@ export const useUiStore = create<UiState>((set) => ({
     set((state) => {
       const tab: PageTab = { id: crypto.randomUUID(), kind: "new" };
       return {
+        terminalSearch: null,
         mainView: "terminal",
         pageTabs: [...state.pageTabs, tab],
         activePageTabId: tab.id,
@@ -193,9 +201,11 @@ export const useUiStore = create<UiState>((set) => ({
   openPageTab: (kind) =>
     set((state) => {
       const existing = state.pageTabs.find((tab) => tab.kind === kind);
-      if (existing) return { mainView: "terminal", activePageTabId: existing.id };
+      if (existing)
+        return { terminalSearch: null, mainView: "terminal", activePageTabId: existing.id };
       const tab: PageTab = { id: crypto.randomUUID(), kind };
       return {
+        terminalSearch: null,
         mainView: "terminal",
         pageTabs: [...state.pageTabs, tab],
         activePageTabId: tab.id,
@@ -204,7 +214,7 @@ export const useUiStore = create<UiState>((set) => ({
   selectPageTab: (tabId) =>
     set((state) =>
       state.pageTabs.some((tab) => tab.id === tabId)
-        ? { mainView: "terminal", activePageTabId: tabId }
+        ? { terminalSearch: null, mainView: "terminal", activePageTabId: tabId }
         : {},
     ),
   closePageTab: (tabId) => set((state) => removePageTab(state, tabId)),
