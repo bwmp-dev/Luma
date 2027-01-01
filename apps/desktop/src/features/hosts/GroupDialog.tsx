@@ -1,3 +1,4 @@
+import { parentChoices } from "./hostFolders";
 import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Modal } from "../../components/Modal";
@@ -193,13 +194,11 @@ export function GroupDialog({
           className="w-full rounded-md border border-border bg-background px-2.5 py-2 text-sm outline-none focus:border-accent"
         >
           <option value="">None (top level)</option>
-          {groups
-            .filter((candidate) => candidate.id !== group?.id)
-            .map((candidate) => (
-              <option key={candidate.id} value={candidate.id}>
-                {candidate.name}
-              </option>
-            ))}
+          {parentChoices(groups, group?.id).map((candidate) => (
+            <option key={candidate.id} value={candidate.id}>
+              {candidate.name}
+            </option>
+          ))}
         </select>
       </label>
 

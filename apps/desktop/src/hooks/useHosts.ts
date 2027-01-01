@@ -46,15 +46,17 @@ export function useHostGroups(vaultId?: string) {
   });
 }
 
-export function useKeyReferences(vaultId?: string) {
+export function useKeyReferences(vaultId?: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: scoped(KEY_REFERENCES_KEY, vaultId),
     queryFn: () => listKeyReferences(vaultId),
     staleTime: 30_000,
   });
 }
-export function useIdentities(vaultId?: string) {
+export function useIdentities(vaultId?: string, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: scoped(IDENTITIES_KEY, vaultId),
     queryFn: () => listIdentities(vaultId),
     staleTime: 30_000,

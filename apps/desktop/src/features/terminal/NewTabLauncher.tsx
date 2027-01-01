@@ -136,11 +136,18 @@ export function NewTabLauncher({ tabId, active }: { tabId: string; active: boole
         .some((value) => String(value).toLowerCase().includes(needle)),
     );
   }, [hosts, recent, needle, browsingVaultId]);
+  // Opening a group includes direct members only. Count them once per list.
+  const groupCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const host of hosts)
+      if (host.groupId) counts.set(host.groupId, (counts.get(host.groupId) ?? 0) + 1);
+    return counts;
+  }, [hosts]);
   const matchingGroups = groups
     .filter((group) => group.name.toLowerCase().includes(needle))
     .map((group) => ({
       group,
-      count: hosts.filter((host) => host.groupId === group.id).length,
+      count: groupCounts.get(group.id) ?? 0,
     }));
   const matchingTemplates = templates.filter((template) =>
     template.name.toLowerCase().includes(needle),
