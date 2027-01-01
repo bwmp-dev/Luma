@@ -1,4 +1,6 @@
-import { useMemo } from "react";
+import { HostGrid } from "../hosts/HostGrid";
+import { searchHosts } from "../hosts/hostSearch";
+import { useMemo, useRef, useState } from "react";
 import { FolderOpen, Loader2, Monitor, Server } from "lucide-react";
 import { useHosts, useRecentHosts } from "../../hooks/useHosts";
 import { useBrowsingVaultId } from "../../stores/vaultStore";
@@ -54,8 +56,33 @@ export function HostPicker({
 
   const compact = variant === "pane";
 
+  const viewport = useRef<HTMLDivElement>(null);
+  const [query, setQuery] = useState("");
+  const matches = useMemo(() => searchHosts(ordered, query), [ordered, query]);
+  const filter = ordered.length > 0 && (
+    <input
+      type="search"
+      aria-label="Search saved hosts"
+      placeholder="Search saved hosts"
+      className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus-visible:border-accent"
+      value={query}
+      onChange={(event) => {
+        setQuery(event.target.value);
+        if (viewport.current) viewport.current.scrollTop = 0;
+      }}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Enter" && matches.length === 1 && !connectingHostId)
+          void connect(matches[0].id, side);
+        if (event.key === "ArrowDown")
+          viewport.current?.querySelector<HTMLButtonElement>("ul button")?.focus();
+      }}
+    />
+  );
+  const Item = compact ? HostRow : HostCard;
   const error = connectError && (
     <div
+      role="alert"
       className={cn(
         "bg-danger/10 text-xs text-danger",
         compact
@@ -131,36 +158,32 @@ export function HostPicker({
           Add an SSH host in the Hosts section, then connect here.
         </p>
       </div>
-    ) : compact ? (
-      <ul role="list">
-        {ordered.map((host) => (
-          <li key={host.id}>
-            <HostRow
-              host={host}
-              connecting={connectingHostId === host.id}
-              disabled={connectingHostId !== null}
-              onConnect={() => void connect(host.id, side)}
-            />
-          </li>
-        ))}
-      </ul>
+    ) : matches.length === 0 ? (
+      <p role="status" className="p-3 text-sm text-muted">
+        No matching hosts.
+      </p>
     ) : (
-      <div className="grid gap-2.5 sm:grid-cols-2">
-        {ordered.map((host) => (
-          <HostCard
-            key={host.id}
+      <HostGrid
+        viewport={viewport}
+        items={matches}
+        label="Saved hosts"
+        className={compact ? "gap-0" : "gap-2.5 sm:grid-cols-2"}
+      >
+        {(host) => (
+          <Item
             host={host}
             connecting={connectingHostId === host.id}
             disabled={connectingHostId !== null}
             onConnect={() => void connect(host.id, side)}
           />
-        ))}
-      </div>
+        )}
+      </HostGrid>
     );
 
   if (compact) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div ref={viewport} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {filter}
         {error}
         {localOption}
         {allowLocal && ordered.length > 0 && <div className="my-1 h-px bg-border" />}
@@ -170,7 +193,7 @@ export function HostPicker({
   }
 
   return (
-    <div className="h-full overflow-y-auto bg-background">
+    <div ref={viewport} className="h-full overflow-y-auto bg-background">
       <div className="mx-auto max-w-3xl px-8 py-8">
         <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent md:hidden">
           <FolderOpen size={22} />
@@ -183,6 +206,7 @@ export function HostPicker({
         {connectError && <div className="mt-5">{error}</div>}
 
         <div className="mt-6 space-y-2.5">
+          {filter}
           {localOption}
           {list}
         </div>
