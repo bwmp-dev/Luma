@@ -1,3 +1,4 @@
+import { childNameError } from "../../lib/sftp";
 import { useEffect, useState } from "react";
 import { Modal } from "../../components/Modal";
 
@@ -7,6 +8,7 @@ import { Modal } from "../../components/Modal";
  */
 export function NameDialog({
   open,
+  separator = "/",
   onOpenChange,
   title,
   label,
@@ -17,6 +19,7 @@ export function NameDialog({
   onSubmit,
 }: {
   open: boolean;
+  separator?: "/" | "\\";
   onOpenChange: (open: boolean) => void;
   title: string;
   label: string;
@@ -32,10 +35,11 @@ export function NameDialog({
     if (open) setValue(initialValue);
   }, [open, initialValue]);
 
-  const trimmed = value.trim();
+  const validation = childNameError(value, separator);
+  const message = (value && validation) || error;
   const submit = () => {
-    if (!trimmed || busy) return;
-    onSubmit(trimmed);
+    if (!!validation || busy) return;
+    onSubmit(value);
   };
 
   return (
@@ -56,7 +60,7 @@ export function NameDialog({
           <button
             type="button"
             onClick={submit}
-            disabled={!trimmed || busy}
+            disabled={!!validation || busy}
             className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground hover:brightness-110 disabled:opacity-50"
           >
             {confirmLabel}
@@ -79,7 +83,11 @@ export function NameDialog({
           className="mt-1.5 h-10 w-full rounded-lg border border-border bg-raised px-3 text-sm text-foreground outline-none focus:border-accent"
         />
       </label>
-      {error && <p className="mt-2 text-xs text-danger">{error}</p>}
+      {message && (
+        <p role="alert" className="mt-2 text-xs text-danger">
+          {message}
+        </p>
+      )}
     </Modal>
   );
 }

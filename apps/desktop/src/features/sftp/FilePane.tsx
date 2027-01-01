@@ -1,3 +1,4 @@
+import { moveFocus, selectFile, visibleSelection } from "./fileSelection";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
@@ -141,7 +142,7 @@ export function FilePane({
   const [editingPath, setEditingPath] = useState(false);
   const [pathDraft, setPathDraft] = useState(path);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const anchorIndex = useRef<number | null>(null);
+  const anchor = useRef<string | null>(null);
   const [dropActive, setDropActive] = useState(false);
 
   const bodyRef = useRef<HTMLDivElement | null>(null);
@@ -211,27 +212,27 @@ export function FilePane({
   }, [ordered, filter]);
   const rowWindow = useVirtualRows(visible.length, ROW_HEIGHT, bodyRef);
 
-  // Selection is keyed by path, so a Set lookup keeps this O(n) rather than
-  // scanning the selection for every entry — a large folder makes the
-  // difference visible on every click.
+  const paths = useMemo(() => visible.map((entry) => entry.path), [visible]);
+  useEffect(() => {
+    const next = visibleSelection({ paths: selected, anchor: anchor.current }, new Set(paths));
+    anchor.current = next.anchor;
+    if (next.paths !== selected) setSelected(new Set(next.paths));
+  }, [paths, selected]);
   const selectedEntries = useMemo(
-    () => (selected.size === 0 ? [] : entries.filter((e) => selected.has(e.path))),
-    [entries, selected],
+    () => (selected.size ? visible.filter((entry) => selected.has(entry.path)) : []),
+    [selected, visible],
   );
+  const select = (index: number, options: Parameters<typeof selectFile>[3]) => {
+    const next = selectFile({ paths: selected, anchor: anchor.current }, paths, index, options);
+    anchor.current = next.anchor;
+    setSelected(new Set(next.paths));
+  };
   // Files AND directories can be transferred (the backend recurses folders).
   const transferableSelected = selectedEntries;
 
   const clearSelection = () => {
     setSelected(new Set());
-    anchorIndex.current = null;
-  };
-
-  /** Select rows `from`..`to` inclusive, optionally on top of `base`. */
-  const selectRange = (from: number, to: number, base?: Set<string>) => {
-    const [a, b] = from <= to ? [from, to] : [to, from];
-    const next = new Set(base ?? []);
-    for (const entry of visible.slice(a, b + 1)) next.add(entry.path);
-    setSelected(next);
+    anchor.current = null;
   };
 
   /** Focus a row, scrolling it into view first — a windowed row may not be
@@ -241,23 +242,10 @@ export function FilePane({
     const body = bodyRef.current;
     if (body) scrollRowIntoView(body, index, ROW_HEIGHT);
     const row = rowRefs.current.get(index);
-    if (row) row.focus();
-    else pendingFocus.current = index;
-  };
-
-  /** Arrow-key navigation; shift extends the selection from the anchor. */
-  const moveFocus = (delta: number, extend: boolean) => {
-    if (visible.length === 0) return;
-    const current = anchorIndex.current ?? (delta > 0 ? -1 : visible.length);
-    const next = Math.min(visible.length - 1, Math.max(0, current + delta));
-    if (extend && anchorIndex.current !== null) {
-      // The anchor stays put so the range grows and shrinks around it.
-      selectRange(anchorIndex.current, next);
-    } else {
-      setSelected(new Set([visible[next].path]));
-      anchorIndex.current = next;
-    }
-    focusRow(next);
+    if (row) {
+      pendingFocus.current = null;
+      row.focus();
+    } else pendingFocus.current = index;
   };
 
   // Focus a row the keyboard reached while it was outside the window; the
@@ -303,8 +291,8 @@ export function FilePane({
     if (mod && event.key.toLowerCase() === "a") {
       event.preventDefault();
       setSelected(new Set(visible.map((entry) => entry.path)));
-      if (anchorIndex.current === null && visible.length > 0) {
-        anchorIndex.current = 0;
+      if (anchor.current === null && visible.length > 0) {
+        anchor.current = paths[0];
       }
       return;
     }
@@ -323,34 +311,26 @@ export function FilePane({
       clearSelection();
       return;
     }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (mod || event.altKey || event.target instanceof HTMLButtonElement) return;
+    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-row-index]");
+    const current =
+      pendingFocus.current ??
+      (row ? Number(row.dataset.rowIndex) : anchor.current ? paths.indexOf(anchor.current) : -1);
+    const start = current < 0 && event.key === "ArrowUp" ? paths.length : current;
+    const page = Math.max(1, Math.floor((bodyRef.current?.clientHeight ?? 0) / ROW_HEIGHT));
+    const next = moveFocus(event.key, start, paths.length, page);
+    if (next !== null) {
       event.preventDefault();
-      moveFocus(event.key === "ArrowDown" ? 1 : -1, event.shiftKey);
+      select(next, { extend: event.shiftKey, from: current < 0 ? next : current });
+      focusRow(next);
     }
   };
 
-  const onRowClick = (event: React.MouseEvent, index: number, entry: SftpEntry) => {
+  const onRowClick = (event: React.MouseEvent, index: number) => {
     // The lasso's mousedown suppresses native focus, so take it back here —
     // the pane's keyboard shortcuts depend on focus living inside it.
     rowRefs.current.get(index)?.focus();
-    const paths = visible.map((e) => e.path);
-    if (event.shiftKey && anchorIndex.current !== null) {
-      const [a, b] = [anchorIndex.current, index].sort((x, y) => x - y);
-      setSelected(new Set(paths.slice(a, b + 1)));
-      return;
-    }
-    if (event.ctrlKey || event.metaKey) {
-      setSelected((prev) => {
-        const next = new Set(prev);
-        if (next.has(entry.path)) next.delete(entry.path);
-        else next.add(entry.path);
-        return next;
-      });
-      anchorIndex.current = index;
-      return;
-    }
-    setSelected(new Set([entry.path]));
-    anchorIndex.current = index;
+    select(index, { extend: event.shiftKey, toggle: event.ctrlKey || event.metaKey });
   };
 
   const openEntry = (entry: SftpEntry) => {
@@ -434,7 +414,7 @@ export function FilePane({
     pointerY.current = event.clientY;
     // Anchor shift+arrow at the row the lasso started on.
     const startRow = target.closest<HTMLElement>("[data-row-index]");
-    if (startRow) anchorIndex.current = Number(startRow.dataset.rowIndex);
+    if (startRow) anchor.current = paths[Number(startRow.dataset.rowIndex)];
     // preventDefault below suppresses native focus; keep it in the pane so the
     // keyboard shortcuts still reach onPaneKeyDown.
     body.focus({ preventScroll: true });
@@ -871,7 +851,7 @@ export function FilePane({
                     onOpenChange={(open) => {
                       if (open && !isSelected) {
                         setSelected(new Set([entry.path]));
-                        anchorIndex.current = index;
+                        anchor.current = entry.path;
                       }
                     }}
                   >
@@ -902,7 +882,7 @@ export function FilePane({
                       onDrop={(e) => {
                         if (entry.kind === "dir") onPaneDrop(e, entry.path);
                       }}
-                      onClick={(e) => onRowClick(e, index, entry)}
+                      onClick={(e) => onRowClick(e, index)}
                       onDoubleClick={() => openEntry(entry)}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
@@ -911,7 +891,7 @@ export function FilePane({
                         } else if (e.key === " ") {
                           e.preventDefault();
                           setSelected(new Set([entry.path]));
-                          anchorIndex.current = index;
+                          anchor.current = entry.path;
                         }
                       }}
                       style={{ height: ROW_HEIGHT }}
@@ -964,6 +944,7 @@ export function FilePane({
       </div>
 
       <NameDialog
+        separator={separator}
         open={mkdirOpen}
         onOpenChange={setMkdirOpen}
         title="New folder"
@@ -974,6 +955,7 @@ export function FilePane({
         onSubmit={submitMkdir}
       />
       <NameDialog
+        separator={separator}
         open={renaming !== null}
         onOpenChange={(o) => !o && setRenaming(null)}
         title="Rename"

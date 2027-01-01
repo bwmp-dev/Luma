@@ -307,13 +307,33 @@ export function formatPermissions(permissions: string | null | undefined): strin
   return permissions && permissions.length > 0 ? permissions : "—";
 }
 
-/**
- * Infer the separator style of a canonical path. Remote paths are always "/";
- * local paths use whatever the backend's canonical form returned (Windows uses
- * "\"). We never assume "/" for local paths.
- */
-export function inferSeparator(path: string): "/" | "\\" {
-  return path.includes("\\") ? "\\" : "/";
+type Separator = "/" | "\\";
+
+/** Canonical Unix names can contain backslashes. Only Windows drive and
+ * share prefixes determine the local separator. Remote paths always use /. */
+export function inferSeparator(path: string): Separator {
+  return path.startsWith("\\\\") || /^[a-z]:\\/i.test(path) ? "\\" : "/";
+}
+
+/** A name must identify exactly one child under the destination's rules.
+ * Keep Unix names literal, including leading spaces and backslashes. */
+export function childNameError(name: string, separator: Separator): string | null {
+  if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\0")) {
+    return "Enter one file or folder name, without a path.";
+  }
+  if (separator === "\\") {
+    if (
+      /[\\:*?"<>|]/.test(name) ||
+      Array.from(name).some((c) => c.charCodeAt(0) < 32) ||
+      /[. ]$/.test(name)
+    ) {
+      return 'Windows names cannot contain \\ / : * ? " < > | or end in a space or period.';
+    }
+    if (/^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³]) *(?:\.|$)/i.test(name)) {
+      return "This name is reserved by Windows.";
+    }
+  }
+  return null;
 }
 
 /** Join a directory and a child name using the given separator. */
@@ -342,13 +362,18 @@ function windowsRoot(path: string): { root: string; label: string } | null {
   const verbatimUnc = VERBATIM_UNC_ROOT.exec(path);
   if (verbatimUnc) {
     const [, server, share] = verbatimUnc;
-    return { root: `\\\\?\\UNC\\${server}\\${share}\\`, label: `\\\\${server}\\${share}` };
+    return {
+      root: verbatimUnc[0].endsWith("\\") ? verbatimUnc[0] : verbatimUnc[0] + "\\",
+      label: `\\\\${server}\\${share}`,
+    };
   }
   const drive = DRIVE_ROOT.exec(path);
   if (drive) {
     const [, verbatim = "", letter] = drive;
     return { root: `${verbatim}${letter}\\`, label: letter };
   }
+  const volume = /^\\\\\?\\(Volume\{[^\\}]+\})(?:\\|$)/i.exec(path);
+  if (volume) return { root: path.slice(0, 4) + volume[1] + "\\", label: volume[1] };
   const unc = UNC_ROOT.exec(path);
   if (unc) {
     const [, server, share] = unc;
@@ -363,7 +388,7 @@ function windowsRoot(path: string): { root: string; label: string } | null {
  * unix) and "\" (Windows) styles, including drive and share roots.
  */
 export function parentPath(path: string, separator: "/" | "\\"): string | null {
-  const trimmed = path.replace(/[/\\]+$/, "");
+  const trimmed = separator === "/" ? path.replace(/\/+$/, "") : path.replace(/[/\\]+$/, "");
   const index = trimmed.lastIndexOf(separator);
   if (separator === "/") {
     if (index < 0) return null;
