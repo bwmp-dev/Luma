@@ -2232,6 +2232,15 @@ async fn upload_task(
     cancel: watch::Receiver<bool>,
     on_progress: impl FnMut(u64),
 ) -> TransferOutcome {
+    let expected = match remote_destination_version(&client, &remote_path).await {
+        Ok(version) => version,
+        Err(error) => {
+            return TransferOutcome::Failed {
+                transferred: resume_from,
+                message: format!("could not inspect destination: {error}"),
+            }
+        }
+    };
     let mut source = match tokio::fs::File::open(local_path).await {
         Ok(file) => file,
         Err(error) => {
@@ -2280,7 +2289,7 @@ async fn upload_task(
     {
         Ok(transferred) if *cancel.borrow() => TransferOutcome::Cancelled { transferred },
         Ok(transferred) => {
-            match replace_remote_destination(&client, &remote_temp, &remote_path).await {
+            match replace_remote_destination(&client, &remote_temp, &remote_path, expected).await {
                 Ok(()) => TransferOutcome::Completed { transferred },
                 Err(error) => TransferOutcome::Failed {
                     transferred,
@@ -2307,6 +2316,15 @@ async fn download_task(
     cancel: watch::Receiver<bool>,
     on_progress: impl FnMut(u64),
 ) -> TransferOutcome {
+    let expected = match local_destination_version(&local_path).await {
+        Ok(version) => version,
+        Err(error) => {
+            return TransferOutcome::Failed {
+                transferred: resume_from,
+                message: format!("could not inspect destination: {error}"),
+            }
+        }
+    };
     let mut source = match client.open(remote_path).await {
         Ok(file) => file,
         Err(error) => {
@@ -2351,7 +2369,7 @@ async fn download_task(
     match result {
         Ok(transferred) if *cancel.borrow() => TransferOutcome::Cancelled { transferred },
         Ok(transferred) => match destination.sync_all().await {
-            Ok(()) => match replace_destination(&temp_path, &local_path).await {
+            Ok(()) => match replace_destination(&temp_path, &local_path, expected).await {
                 Ok(()) => TransferOutcome::Completed { transferred },
                 Err(error) => TransferOutcome::Failed {
                     transferred,
@@ -2383,6 +2401,15 @@ async fn copy_task(
     cancel: watch::Receiver<bool>,
     on_progress: impl FnMut(u64),
 ) -> TransferOutcome {
+    let expected = match remote_destination_version(&dest_client, &dest_path).await {
+        Ok(version) => version,
+        Err(error) => {
+            return TransferOutcome::Failed {
+                transferred: resume_from,
+                message: format!("could not inspect destination: {error}"),
+            }
+        }
+    };
     let mut source = match source_client.open(source_path).await {
         Ok(file) => file,
         Err(error) => {
@@ -2431,7 +2458,7 @@ async fn copy_task(
     {
         Ok(transferred) if *cancel.borrow() => TransferOutcome::Cancelled { transferred },
         Ok(transferred) => {
-            match replace_remote_destination(&dest_client, &dest_temp, &dest_path).await {
+            match replace_remote_destination(&dest_client, &dest_temp, &dest_path, expected).await {
                 Ok(()) => TransferOutcome::Completed { transferred },
                 Err(error) => TransferOutcome::Failed {
                     transferred,
@@ -2447,29 +2474,55 @@ async fn copy_task(
     }
 }
 
+// The destination observed before copying may have been edited or created
+// by another application while a large file was in flight. Use lstat so
+// dangling links are never mistaken for missing files.
+const DESTINATION_CHANGED: &str =
+    "destination changed during transfer; review the file before retrying";
+
+async fn remote_destination_version(
+    client: &SftpSession,
+    path: &str,
+) -> Result<Option<SourceFingerprint>> {
+    use russh_sftp::{client::error::Error, protocol::StatusCode};
+    match client.symlink_metadata(path.to_string()).await {
+        Ok(metadata) if metadata.file_type().is_file() => {
+            remote_source_fingerprint(&metadata).map(Some)
+        }
+        Ok(_) => Err(LumaError::SftpFailed(
+            "remote destination is not a regular file".into(),
+        )),
+        Err(Error::Status(status)) if status.status_code == StatusCode::NoSuchFile => Ok(None),
+        Err(error) => Err(remote_error(error)),
+    }
+}
+
+async fn local_destination_version(path: &Path) -> io::Result<Option<SourceFingerprint>> {
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(metadata) if metadata.is_file() => Ok(Some(local_source_fingerprint(&metadata))),
+        Ok(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "download destination is not a regular file",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 async fn replace_remote_destination(
     client: &SftpSession,
     temp_path: &str,
     destination: &str,
+    expected: Option<SourceFingerprint>,
 ) -> Result<()> {
-    if !client
-        .try_exists(destination.to_string())
-        .await
-        .map_err(remote_error)?
-    {
+    if remote_destination_version(client, destination).await? != expected {
+        return Err(LumaError::SftpFailed(DESTINATION_CHANGED.into()));
+    }
+    if expected.is_none() {
         return client
             .rename(temp_path.to_string(), destination.to_string())
             .await
             .map_err(remote_error);
-    }
-    let metadata = client
-        .symlink_metadata(destination.to_string())
-        .await
-        .map_err(remote_error)?;
-    if metadata.is_dir() {
-        return Err(LumaError::SftpFailed(
-            "upload destination is a directory".into(),
-        ));
     }
     let backup = format!("{destination}.luma-backup-{}", uuid::Uuid::new_v4());
     validate_remote_path(&backup)?;
@@ -2488,28 +2541,17 @@ async fn replace_remote_destination(
     Ok(())
 }
 
-async fn replace_destination(temp_path: &Path, destination: &Path) -> io::Result<()> {
-    match tokio::fs::symlink_metadata(destination).await {
-        Ok(metadata) if metadata.is_dir() => Err(io::Error::new(
-            io::ErrorKind::IsADirectory,
-            "download destination is a directory",
-        )),
-        Ok(_) => {
-            let backup = sibling_temp_path(destination, "backup")
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
-            tokio::fs::rename(destination, &backup).await?;
-            if let Err(error) = tokio::fs::rename(temp_path, destination).await {
-                let _ = tokio::fs::rename(&backup, destination).await;
-                return Err(error);
-            }
-            let _ = tokio::fs::remove_file(backup).await;
-            Ok(())
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            tokio::fs::rename(temp_path, destination).await
-        }
-        Err(error) => Err(error),
+async fn replace_destination(
+    temp_path: &Path,
+    destination: &Path,
+    expected: Option<SourceFingerprint>,
+) -> io::Result<()> {
+    if local_destination_version(destination).await? != expected {
+        return Err(io::Error::other(DESTINATION_CHANGED));
     }
+    // The partial file is a sibling. Replace in one rename so a failed commit
+    // leaves the original at its original path, with no backup cleanup window.
+    tokio::fs::rename(temp_path, destination).await
 }
 
 fn remote_partial_path(destination: &str) -> Result<String> {
@@ -2527,17 +2569,6 @@ fn sibling_partial_path(destination: &Path) -> Result<PathBuf> {
         .and_then(|name| name.to_str())
         .ok_or_else(|| LumaError::InvalidInput("local filename is invalid".into()))?;
     Ok(parent.join(format!("{name}.luma-part")))
-}
-
-fn sibling_temp_path(destination: &Path, label: &str) -> Result<PathBuf> {
-    let parent = destination
-        .parent()
-        .ok_or_else(|| LumaError::InvalidInput("local path has no parent directory".into()))?;
-    let name = destination
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| LumaError::InvalidInput("local filename is invalid".into()))?;
-    Ok(parent.join(format!(".{name}.luma-{label}-{}", uuid::Uuid::new_v4())))
 }
 
 #[derive(Debug)]
@@ -3125,11 +3156,46 @@ mod tests {
         tokio::fs::write(&destination, b"old").await.unwrap();
         tokio::fs::write(&partial, b"complete").await.unwrap();
 
-        replace_destination(&partial, &destination).await.unwrap();
+        let expected = local_destination_version(&destination).await.unwrap();
+        replace_destination(&partial, &destination, expected)
+            .await
+            .unwrap();
 
         assert_eq!(tokio::fs::read(&destination).await.unwrap(), b"complete");
         assert!(!tokio::fs::try_exists(&partial).await.unwrap());
         tokio::fs::remove_dir_all(directory).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn destination_changes_during_download_leave_both_files_intact() {
+        let dir = std::env::temp_dir().join(format!("luma-dest-{}", uuid::Uuid::new_v4()));
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let dest = dir.join("file");
+        let partial = sibling_partial_path(&dest).unwrap();
+        tokio::fs::write(&partial, b"partial").await.unwrap();
+        for data in [b"new".as_slice(), b"edited".as_slice()] {
+            let expected = local_destination_version(&dest).await.unwrap();
+            tokio::fs::write(&dest, data).await.unwrap();
+            let err = replace_destination(&partial, &dest, expected)
+                .await
+                .unwrap_err();
+            assert_eq!(err.to_string(), DESTINATION_CHANGED);
+            assert_eq!(tokio::fs::read(&dest).await.unwrap(), data);
+            assert_eq!(tokio::fs::read(&partial).await.unwrap(), b"partial");
+        }
+        let expected = local_destination_version(&dest).await.unwrap();
+        tokio::fs::remove_file(&dest).await.unwrap();
+        assert!(replace_destination(&partial, &dest, expected)
+            .await
+            .is_err());
+        assert!(!tokio::fs::try_exists(&dest).await.unwrap());
+        assert!(local_destination_version(&dir).await.is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("missing", &dest).unwrap();
+            assert!(local_destination_version(&dest).await.is_err());
+        }
+        tokio::fs::remove_dir_all(dir).await.unwrap();
     }
 
     #[test]
