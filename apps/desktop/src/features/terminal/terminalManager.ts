@@ -6,6 +6,7 @@ import {
   type ITheme,
 } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { highlightLimit, startSearch, type SearchResult } from "./terminalSearch";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
@@ -394,7 +395,8 @@ const sessions = new Map<string, ManagedSession>();
 // A pane can mount before its asynchronous backend/session setup has created
 // the xterm instance. Remember that host so createSession can complete the
 // initial attachment instead of requiring a tab/view switch to remount it.
-const pendingHosts = new Map<string, HTMLElement>();
+type AttachOptions = { focus?: boolean; accelerated?: boolean; fit?: boolean };
+const pendingHosts = new Map<string, { host: HTMLElement; options: AttachOptions }>();
 
 let config: ManagerConfig = {
   fontSize: 14,
@@ -1399,7 +1401,7 @@ export const terminalManager = {
       theme: currentTheme(),
     });
     const fit = new FitAddon();
-    const search = new SearchAddon();
+    const search = new SearchAddon({ highlightLimit });
     term.loadAddon(fit);
     term.loadAddon(search);
     term.loadAddon(new WebLinksAddon(openTerminalLink));
@@ -1462,7 +1464,7 @@ export const terminalManager = {
     const pendingHost = pendingHosts.get(sessionId);
     if (pendingHost) {
       pendingHosts.delete(sessionId);
-      this.attach(sessionId, pendingHost);
+      this.attach(sessionId, pendingHost.host, pendingHost.options);
     }
 
     try {
@@ -1495,16 +1497,12 @@ export const terminalManager = {
    * sized for and is scaled into its card by fitPreview, so fitting it to the
    * card is exactly what would break the preview.
    */
-  attach(
-    sessionId: string,
-    host: HTMLElement,
-    options: { focus?: boolean; accelerated?: boolean; fit?: boolean } = {},
-  ): void {
+  attach(sessionId: string, host: HTMLElement, options: AttachOptions = {}): void {
     const takeFocus = options.focus !== false;
     const autoFit = options.fit !== false;
     const session = sessions.get(sessionId);
     if (!session) {
-      pendingHosts.set(sessionId, host);
+      pendingHosts.set(sessionId, { host, options });
       return;
     }
     pendingHosts.delete(sessionId);
@@ -1537,9 +1535,10 @@ export const terminalManager = {
     // 80-column grid, leaving right-aligned prompt segments stranded near the
     // middle even after a later resize.
     if (autoFit) this.fitSession(sessionId);
+    if (takeFocus) session.term.focus();
     requestAnimationFrame(() => {
       if (autoFit) this.fitSession(sessionId);
-      if (takeFocus) session.term.focus();
+
       // Re-appending a terminal element detaches and reconnects its canvases;
       // under the WebGL renderer the drawing buffer is cleared on detach, so an
       // idle session (no new output) would stay blank until it next writes.
@@ -1834,6 +1833,11 @@ export const terminalManager = {
     return spawnBackend(sessionId);
   },
 
+  startSearch(sessionId: string, onResult: (result: SearchResult) => void) {
+    const session = sessions.get(sessionId);
+    return session && startSearch(session, onResult);
+  },
+
   findNext(sessionId: string, query: string, incremental = false): void {
     sessions.get(sessionId)?.search.findNext(query, { incremental });
   },
@@ -1957,7 +1961,7 @@ export const terminalManager = {
       theme: currentTheme(),
     });
     const fit = new FitAddon();
-    const search = new SearchAddon();
+    const search = new SearchAddon({ highlightLimit });
     term.loadAddon(fit);
     term.loadAddon(search);
     term.loadAddon(new WebLinksAddon(openTerminalLink));
@@ -2015,7 +2019,7 @@ export const terminalManager = {
     const pendingHost = pendingHosts.get(sessionId);
     if (pendingHost) {
       pendingHosts.delete(sessionId);
-      this.attach(sessionId, pendingHost);
+      this.attach(sessionId, pendingHost.host, pendingHost.options);
     }
   },
 

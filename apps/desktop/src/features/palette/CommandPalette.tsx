@@ -59,7 +59,8 @@ export function CommandPalette() {
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm" />
         <Dialog.Content
           aria-label="Command palette"
-          onCloseAutoFocus={() => {
+          onCloseAutoFocus={(event) => {
+            if (useUiStore.getState().terminalSearch) event.preventDefault();
             // Radix restores the element focused before opening. Opened by
             // shortcut with nothing focused, that is <body>; hand focus to the
             // terminal on screen instead so typing can resume.
@@ -262,7 +263,7 @@ function useCommands(
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
 
   const keymap = useKeymapStore((s) => s.keymap);
-  const setTerminalSearchOpen = useUiStore((s) => s.setTerminalSearchOpen);
+  const openTerminalSearch = useUiStore((s) => s.openTerminalSearch);
   const openSerialConnect = useUiStore((s) => s.openSerialConnect);
   const openSettings = useUiStore((s) => s.openSettings);
   const openKeychain = useUiStore((s) => s.openKeychain);
@@ -402,7 +403,7 @@ function useCommands(
           label: "Search terminal",
           hint: "Ctrl+Shift+F",
           icon: <Search size={15} />,
-          run: wrap(() => setTerminalSearchOpen(true)),
+          run: wrap(() => openTerminalSearch(activeSessionId)),
         });
         const sessionId = activeSessionId;
         commands.push(
@@ -562,7 +563,7 @@ function useCommands(
     closeTab,
     moveActivePaneToNext,
     toggleActiveBroadcast,
-    setTerminalSearchOpen,
+    openTerminalSearch,
     openSerialConnect,
     openSettings,
     openKeychain,
