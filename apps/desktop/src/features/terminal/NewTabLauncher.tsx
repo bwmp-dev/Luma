@@ -1,3 +1,4 @@
+import { LauncherRows } from "./LauncherRows";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Cable,
@@ -44,7 +45,8 @@ const sectionHeading = "px-3 pb-1.5 text-[11px] font-semibold uppercase tracking
 
 export function NewTabLauncher({ tabId, active }: { tabId: string; active: boolean }) {
   const [query, setQuery] = useState("");
-  const [picked, setPicked] = useState<number | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
+  const viewport = useRef<HTMLDivElement>(null);
   const [quickError, setQuickError] = useState<string | null>(null);
   const [quickBusy, setQuickBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -246,7 +248,8 @@ export function NewTabLauncher({ tabId, active }: { tabId: string; active: boole
   // matching host, else quick connect for a connection string, else the first
   // launcher — each of which is the first item when no host matches.
   const defaultIndex = matchingHosts.length > 0 ? firstHostIndex : 0;
-  const activeIndex = items.length ? Math.min(picked ?? defaultIndex, items.length - 1) : -1;
+  const activeIndex =
+    picked === null ? (items.length ? defaultIndex : -1) : (indexByKey.get(picked) ?? -1);
   const optionId = (index: number) => `${idPrefix}-option-${index}`;
   const listboxId = `${idPrefix}-listbox`;
 
@@ -259,18 +262,30 @@ export function NewTabLauncher({ tabId, active }: { tabId: string; active: boole
 
   const onInputKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || !items.length) return;
-    if (event.key === "ArrowDown") {
+    const pick = (index: number) => setPicked(items[index]?.key ?? null);
+    if (event.key === "PageDown" || event.key === "PageUp") {
       event.preventDefault();
-      setPicked(Math.min(activeIndex + 1, items.length - 1));
+      const height = viewport.current?.clientHeight ?? 0;
+      const row = document.getElementById(optionId(activeIndex))?.clientHeight || 44;
+      const step = Math.max(1, Math.floor(height / row) - 1);
+      pick(
+        Math.max(
+          0,
+          Math.min(items.length - 1, activeIndex + (event.key === "PageDown" ? step : -step)),
+        ),
+      );
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      pick(Math.min(activeIndex + 1, items.length - 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setPicked(Math.max(activeIndex - 1, 0));
+      pick(Math.max(activeIndex - 1, 0));
     } else if (event.key === "Home") {
       event.preventDefault();
-      setPicked(0);
+      pick(0);
     } else if (event.key === "End") {
       event.preventDefault();
-      setPicked(items.length - 1);
+      pick(items.length - 1);
     } else if (event.key === "Enter") {
       event.preventDefault();
       items[activeIndex]?.run();
@@ -282,7 +297,7 @@ export function NewTabLauncher({ tabId, active }: { tabId: string; active: boole
     return {
       id: optionId(index),
       selected: index === activeIndex,
-      onHover: () => setPicked(index),
+      onHover: () => setPicked(key),
       onSelect: items[index]?.run,
     };
   };
@@ -302,7 +317,7 @@ export function NewTabLauncher({ tabId, active }: { tabId: string; active: boole
       >
         <X size={16} />
       </button>
-      <div className="h-full overflow-y-auto px-6 pb-10 pt-14 @4xl:pt-8">
+      <div ref={viewport} className="h-full overflow-y-auto px-6 pb-10 pt-14 @4xl:pt-8">
         <div className="mx-auto w-full max-w-3xl">
           <div className="relative">
             <Search
@@ -315,6 +330,8 @@ export function NewTabLauncher({ tabId, active }: { tabId: string; active: boole
               onChange={(event) => {
                 setQuery(event.target.value);
                 setPicked(null);
+                setQuickError(null);
+                if (viewport.current) viewport.current.scrollTop = 0;
               }}
               onKeyDown={onInputKeyDown}
               placeholder="Search hosts, or type user@host to connect"
@@ -383,41 +400,47 @@ export function NewTabLauncher({ tabId, active }: { tabId: string; active: boole
               <h2 id={`${idPrefix}-hosts`} className={sectionHeading}>
                 {needle ? "Search results" : "Recent connections"}
               </h2>
-              {matchingHosts.map((host) => (
-                <LauncherOption
-                  key={host.id}
-                  {...option(`host:${host.id}`)}
-                  icon={
-                    host.osId && host.osId !== "unknown" ? (
-                      <DistroIcon
-                        osId={host.osId}
-                        size={16}
-                        label={host.osPrettyName ?? undefined}
-                      />
-                    ) : (
-                      <Server size={15} />
-                    )
-                  }
-                  title={
-                    <>
-                      <span className="truncate">{host.name}</span>
-                      {host.favorite && (
-                        <>
-                          <Star
-                            size={12}
-                            fill="currentColor"
-                            aria-hidden
-                            className="shrink-0 text-accent"
-                          />
-                          <span className="sr-only">(favorite)</span>
-                        </>
-                      )}
-                    </>
-                  }
-                  subtitle={`${host.username ? `${host.username}@` : ""}${host.hostname}:${host.port}`}
-                  meta="SSH"
-                />
-              ))}
+              <LauncherRows
+                viewport={viewport}
+                items={matchingHosts}
+                active={activeIndex - firstHostIndex}
+              >
+                {(host) => (
+                  <LauncherOption
+                    key={host.id}
+                    {...option(`host:${host.id}`)}
+                    icon={
+                      host.osId && host.osId !== "unknown" ? (
+                        <DistroIcon
+                          osId={host.osId}
+                          size={16}
+                          label={host.osPrettyName ?? undefined}
+                        />
+                      ) : (
+                        <Server size={15} />
+                      )
+                    }
+                    title={
+                      <>
+                        <span className="truncate">{host.name}</span>
+                        {host.favorite && (
+                          <>
+                            <Star
+                              size={12}
+                              fill="currentColor"
+                              aria-hidden
+                              className="shrink-0 text-accent"
+                            />
+                            <span className="sr-only">(favorite)</span>
+                          </>
+                        )}
+                      </>
+                    }
+                    subtitle={`${host.username ? `${host.username}@` : ""}${host.hostname}:${host.port}`}
+                    meta="SSH"
+                  />
+                )}
+              </LauncherRows>
               {matchingHosts.length === 0 && (
                 <p className="px-3 py-4 text-sm text-muted">
                   {needle ? `No hosts match “${query}”.` : "No saved hosts yet."}
