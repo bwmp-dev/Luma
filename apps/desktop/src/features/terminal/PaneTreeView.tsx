@@ -1,3 +1,4 @@
+import { resizePair } from "./paneTree";
 import { useRef } from "react";
 import type { PaneNode, SplitDirection, TerminalSession, WorkspaceTab } from "../../types";
 import { useSessionStore } from "../../stores/sessionStore";
@@ -404,30 +405,23 @@ function Divider({
 
     const startPos = isRow ? event.clientX : event.clientY;
     const startA = sizes[index];
-    const startB = sizes[index + 1];
-    const pair = startA + startB;
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
 
     const onMove = (moveEvent: PointerEvent) => {
       const pos = isRow ? moveEvent.clientX : moveEvent.clientY;
       const deltaPercent = ((pos - startPos) / totalPx) * 100;
-      const min = 8;
-      let a = startA + deltaPercent;
-      a = Math.max(min, Math.min(pair - min, a));
-      const b = pair - a;
-      const next = [...sizes];
-      next[index] = a;
-      next[index + 1] = b;
-      resizeSplit(tabId, splitId, next);
+      resizeSplit(tabId, splitId, resizePair(sizes, index, startA + deltaPercent));
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       target.releasePointerCapture?.(event.pointerId);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   return (

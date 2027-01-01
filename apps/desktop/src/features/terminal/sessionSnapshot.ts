@@ -1,3 +1,6 @@
+import { SERIAL_BAUD_MIN, SERIAL_BAUD_MAX } from "../../lib/serial";
+import { createSnapshotWriter } from "./snapshotWriter";
+import { normalizeSplitSizes } from "./paneTree";
 import type {
   PaneNode,
   RestoreDescriptor,
@@ -30,7 +33,7 @@ export type SnapshotPaneNode =
       sizes: number[];
     };
 
-export type SnapshotTab = { root: SnapshotPaneNode };
+export type SnapshotTab = { root: SnapshotPaneNode; activePaneIndex?: number };
 
 export type WorkspaceSnapshot = {
   version: 1;
@@ -41,8 +44,12 @@ export type WorkspaceSnapshot = {
 const SNAPSHOT_VERSION = 1 as const;
 const DEBOUNCE_MS = 500;
 
-function restoreFor(sessions: TerminalSession[], sessionId: string): RestoreDescriptor | undefined {
-  return sessions.find((s) => s.id === sessionId)?.restore;
+export function serializeNode(
+  node: PaneNode,
+  sessions: TerminalSession[],
+): SnapshotPaneNode | null {
+  const descriptors = new Map(sessions.map((session) => [session.id, session.restore]));
+  return serializeTree(node, (leaf) => descriptors.get(leaf.sessionId));
 }
 
 /**
@@ -51,19 +58,19 @@ function restoreFor(sessions: TerminalSession[], sessionId: string): RestoreDesc
  * so the remaining layout stays valid). Returns null when the whole subtree has
  * nothing restorable.
  */
-export function serializeNode(
+function serializeTree(
   node: PaneNode,
-  sessions: TerminalSession[],
+  describe: (leaf: Extract<PaneNode, { kind: "leaf" }>) => RestoreDescriptor | undefined,
 ): SnapshotPaneNode | null {
   if (node.kind === "leaf") {
-    const restore = restoreFor(sessions, node.sessionId);
+    const restore = describe(node);
     return restore ? { kind: "leaf", restore } : null;
   }
 
   const children: SnapshotPaneNode[] = [];
   const sizes: number[] = [];
   node.children.forEach((child, i) => {
-    const serialized = serializeNode(child, sessions);
+    const serialized = serializeTree(child, describe);
     if (serialized) {
       children.push(serialized);
       sizes.push(node.sizes[i]);
@@ -73,10 +80,12 @@ export function serializeNode(
   if (children.length === 0) return null;
   if (children.length === 1) return children[0];
 
-  const total = sizes.reduce((a, b) => a + b, 0);
-  const normalized =
-    total > 0 ? sizes.map((s) => (s / total) * 100) : children.map(() => 100 / children.length);
-  return { kind: "split", direction: node.direction, children, sizes: normalized };
+  return {
+    kind: "split",
+    direction: node.direction,
+    children,
+    sizes: normalizeSplitSizes(sizes),
+  };
 }
 
 /** Serialize the workspace (tabs + active tab + each pane's restore descriptor)
@@ -87,13 +96,23 @@ export function serializeWorkspace(
   sessions: TerminalSession[],
   activeTabId: string | null,
 ): WorkspaceSnapshot {
+  const descriptors = new Map(sessions.map((session) => [session.id, session.restore]));
   const snapTabs: SnapshotTab[] = [];
   let activeTabIndex = 0;
   for (const tab of tabs) {
-    const root = serializeNode(tab.root, sessions);
+    let savedPanes = 0;
+    let activePaneIndex = 0;
+    const root = serializeTree(tab.root, (leaf) => {
+      const restore = descriptors.get(leaf.sessionId);
+      if (restore) {
+        if (leaf.id === tab.activePaneId) activePaneIndex = savedPanes;
+        savedPanes++;
+      }
+      return restore;
+    });
     if (!root) continue;
     if (tab.id === activeTabId) activeTabIndex = snapTabs.length;
-    snapTabs.push({ root });
+    snapTabs.push({ root, activePaneIndex });
   }
   return { version: SNAPSHOT_VERSION, tabs: snapTabs, activeTabIndex };
 }
@@ -119,7 +138,17 @@ function isMultiplexerAttach(value: unknown): boolean {
 function isRestoreDescriptor(value: unknown): value is RestoreDescriptor {
   if (!value || typeof value !== "object") return false;
   const kind = (value as { kind?: unknown }).kind;
-  if (kind === "local") return true; // ref is optional
+  if (kind === "local") {
+    const ref = (value as { ref?: unknown }).ref;
+    if (ref === undefined) return true;
+    if (!ref || typeof ref !== "object") return false;
+    const shell = ref as Record<string, unknown>;
+    return (
+      (shell.kind === "shell" || shell.kind === "profile") &&
+      typeof shell.id === "string" &&
+      shell.id.trim() !== ""
+    );
+  }
   if (kind === "ssh") {
     // hostId is required; the display strings are optional so pre-existing
     // snapshots (hostId only) still validate. When present they must be strings.
@@ -148,11 +177,29 @@ function isRestoreDescriptor(value: unknown): value is RestoreDescriptor {
   }
   if (kind === "serial") {
     const config = (value as { config?: unknown }).config;
+    if (!config || typeof config !== "object") return false;
+    const { path, baudRate, dataBits, parity, stopBits, flowControl } = config as Record<
+      string,
+      unknown
+    >;
     return (
-      !!config &&
-      typeof config === "object" &&
-      typeof (config as { path?: unknown }).path === "string" &&
-      typeof (config as { baudRate?: unknown }).baudRate === "number"
+      typeof path === "string" &&
+      path.trim() !== "" &&
+      typeof baudRate === "number" &&
+      Number.isInteger(baudRate) &&
+      baudRate >= SERIAL_BAUD_MIN &&
+      baudRate <= SERIAL_BAUD_MAX &&
+      (dataBits === undefined ||
+        dataBits === 5 ||
+        dataBits === 6 ||
+        dataBits === 7 ||
+        dataBits === 8) &&
+      (parity === undefined || parity === "none" || parity === "odd" || parity === "even") &&
+      (stopBits === undefined || stopBits === 1 || stopBits === 2) &&
+      (flowControl === undefined ||
+        flowControl === "none" ||
+        flowControl === "software" ||
+        flowControl === "hardware")
     );
   }
   return false;
@@ -180,6 +227,25 @@ export function isSnapshotNode(value: unknown): value is SnapshotPaneNode {
   return false;
 }
 
+function normalizedNode(node: SnapshotPaneNode): SnapshotPaneNode {
+  if (node.kind === "leaf") return node;
+  return {
+    ...node,
+    sizes: normalizeSplitSizes(node.sizes),
+    children: node.children.map(normalizedNode),
+  };
+}
+
+function paneCount(node: SnapshotPaneNode): number {
+  return node.kind === "leaf" ? 1 : node.children.reduce((sum, child) => sum + paneCount(child), 0);
+}
+
+function selectedIndex(value: unknown, length: number): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < length
+    ? value
+    : 0;
+}
+
 /** Parse a raw settings value into a validated snapshot, or null when it is
  * absent, the wrong version, or malformed. Never throws. */
 export function parseSnapshot(raw: unknown): WorkspaceSnapshot | null {
@@ -194,11 +260,11 @@ export function parseSnapshot(raw: unknown): WorkspaceSnapshot | null {
   }
   const tabs: SnapshotTab[] = [];
   for (const tab of record.tabs) {
-    const root = (tab as { root?: unknown })?.root;
-    if (!isSnapshotNode(root)) return null;
-    tabs.push({ root });
+    if (!isSnapshotNode(tab?.root)) return null;
+    const root = normalizedNode(tab.root);
+    tabs.push({ root, activePaneIndex: selectedIndex(tab.activePaneIndex, paneCount(root)) });
   }
-  const activeTabIndex = typeof record.activeTabIndex === "number" ? record.activeTabIndex : 0;
+  const activeTabIndex = selectedIndex(record.activeTabIndex, tabs.length);
   return { version: SNAPSHOT_VERSION, tabs, activeTabIndex };
 }
 
@@ -210,11 +276,7 @@ function currentSnapshot(): WorkspaceSnapshot {
 }
 
 async function writeSnapshot(): Promise<void> {
-  try {
-    await setSetting(SETTING_KEYS.workspaceSnapshot, currentSnapshot());
-  } catch {
-    // Persistence is best-effort; never surface snapshot write failures.
-  }
+  await setSetting(SETTING_KEYS.workspaceSnapshot, currentSnapshot());
 }
 
 /**
@@ -226,25 +288,9 @@ async function writeSnapshot(): Promise<void> {
  * feed back into a persistence loop. Returns a cleanup function.
  */
 export function startSnapshotPersistence(): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
-
-  const flush = () => {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      timer = undefined;
-    }
-    void writeSnapshot();
-  };
-
-  const schedule = () => {
-    if (disposed) return;
-    if (timer !== undefined) clearTimeout(timer);
-    timer = setTimeout(() => {
-      timer = undefined;
-      void writeSnapshot();
-    }, DEBOUNCE_MS);
-  };
+  const writer = createSnapshotWriter(writeSnapshot, DEBOUNCE_MS);
+  const { schedule } = writer;
 
   // Only the tabs / active tab / sessions slices affect the snapshot; ignore
   // any other store churn to avoid needless writes.
@@ -284,11 +330,11 @@ export function startSnapshotPersistence(): () => void {
   const win = getCurrentWindow();
   void win
     .onCloseRequested(async (event) => {
+      event.preventDefault();
       if (closing) return;
       closing = true;
-      event.preventDefault();
       try {
-        await writeSnapshot();
+        await writer.flush();
         window.setTimeout(() => {
           // Detach before the final close so the re-issued request isn't
           // swallowed by this still-active listener (see note 2 above).
@@ -314,13 +360,13 @@ export function startSnapshotPersistence(): () => void {
 
   // Last-ditch best-effort flush for hard reloads/navigations.
   const onBeforeUnload = () => {
-    flush();
+    void writer.flush();
   };
   window.addEventListener("beforeunload", onBeforeUnload);
 
   return () => {
     disposed = true;
-    if (timer !== undefined) clearTimeout(timer);
+    writer.dispose();
     unsubscribe();
     unlistenClose?.();
     window.removeEventListener("beforeunload", onBeforeUnload);
