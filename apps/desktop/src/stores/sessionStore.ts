@@ -1,3 +1,4 @@
+import { useCapabilityStore } from "./capabilityStore";
 import { create } from "zustand";
 import type {
   PaneNode,
@@ -496,7 +497,11 @@ function makeCallbacks(set: SetFn, get: () => SessionState, id: string) {
           : {};
       }),
     onExit: (exit: SessionExit) => handleSessionExit(set, get, id, exit),
-    onSearchRequested: () => useUiStore.getState().setTerminalSearchOpen(true),
+    onSearchRequested: () => {
+      const ui = useUiStore.getState();
+      if (useCapabilityStore.getState().capabilities.isMobile) ui.setTerminalSearchOpen(true);
+      else ui.openTerminalSearch(id);
+    },
     onSshAuthenticated: () => {
       // A successful (re)connection ends any reconnect run and resets its
       // counter, so a later drop starts its backoff schedule from the top.

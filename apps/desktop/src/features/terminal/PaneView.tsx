@@ -93,18 +93,7 @@ export function PaneView({
   const isMobile = useCapabilityStore((state) => state.capabilities.isMobile);
   const mainView = useUiStore((s) => s.mainView);
   const activePageTabId = useUiStore((s) => s.activePageTabId);
-  useEffect(() => {
-    if (
-      !isMobile &&
-      focused &&
-      mainView === "terminal" &&
-      !activePageTabId &&
-      session.status === "connected" &&
-      !document.querySelector('[role="dialog"]')
-    ) {
-      terminalManager.focus(session.id);
-    }
-  }, [isMobile, focused, mainView, activePageTabId, session.id, session.status]);
+  const searching = useUiStore((s) => s.terminalSearch?.sessionId === session.id);
   const restartSession = useSessionStore((s) => s.restartSession);
   const closeSession = useSessionStore((s) => s.closeSession);
   const replaceHostKey = useSessionStore((s) => s.replaceHostKey);
@@ -116,7 +105,7 @@ export function PaneView({
   const setPaneBroadcast = useSessionStore((s) => s.setPaneBroadcast);
   const setTransportNotice = useSessionStore((s) => s.setTransportNotice);
   const setAgentForwarding = useSessionStore((s) => s.setAgentForwarding);
-  const setTerminalSearchOpen = useUiStore((s) => s.setTerminalSearchOpen);
+  const openTerminalSearch = useUiStore((s) => s.openTerminalSearch);
   const openCollab = useUiStore((s) => s.openCollab);
   const openWebPreview = useUiStore((s) => s.openWebPreview);
   const openMultiplexer = useUiStore((s) => s.openMultiplexer);
@@ -197,7 +186,7 @@ export function PaneView({
     const host = hostRef.current;
     if (!host) return;
 
-    terminalManager.attach(session.id, host);
+    terminalManager.attach(session.id, host, { focus: false });
     let fitFrame: number | null = null;
     const scheduleFit = () => {
       if (fitFrame !== null) cancelAnimationFrame(fitFrame);
@@ -219,6 +208,19 @@ export function PaneView({
     };
   }, [session.id]);
 
+  useEffect(() => {
+    if (
+      !searching &&
+      !isMobile &&
+      focused &&
+      mainView === "terminal" &&
+      !activePageTabId &&
+      session.status === "connected" &&
+      !document.querySelector('[role="dialog"]')
+    ) {
+      terminalManager.focus(session.id);
+    }
+  }, [searching, isMobile, focused, mainView, activePageTabId, session.id, session.status]);
   const isSsh = session.type === "ssh";
   const isSerial = session.type === "serial";
   // While waiting between auto-reconnect attempts the session sits in the error
@@ -337,7 +339,7 @@ export function PaneView({
       hint: "Ctrl+Shift+F",
       onSelect: () => {
         onFocus();
-        setTerminalSearchOpen(true);
+        openTerminalSearch(session.id);
       },
     },
     { separator: true },

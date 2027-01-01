@@ -15,7 +15,7 @@ export function Workspace() {
   const activeTabId = useSessionStore((s) => s.activeTabId);
   const activeSessionId = useSessionStore((s) => s.activeSessionId);
   const setActiveTab = useSessionStore((s) => s.setActiveTab);
-  const searchOpen = useUiStore((s) => s.terminalSearchOpen);
+  const search = useUiStore((s) => s.terminalSearch);
   const pageTabs = useUiStore((s) => s.pageTabs);
   const activePageTabId = useUiStore((s) => s.activePageTabId);
   const terminalShown = useUiStore((s) => s.mainView === "terminal");
@@ -45,7 +45,10 @@ export function Workspace() {
       >
         {activeTab ? (
           <>
-            {searchOpen && activeSessionId && <SearchBar sessionId={activeSessionId} />}
+            {search &&
+              search.sessionId === activeSessionId &&
+              terminalShown &&
+              !activePageTabId && <SearchBar key={activeSessionId} request={search} />}
             {/* Keying by tab id detaches the previous tab's terminals and attaches
               this tab's on switch, exactly matching the single-terminal flow. */}
             <PaneTreeView key={activeTab.id} tab={activeTab} sessions={sessions} />
