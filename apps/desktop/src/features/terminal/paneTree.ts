@@ -96,6 +96,16 @@ export function splitLeaf(
   };
 }
 
+/** Keep all panes visible when reading old layouts with broken flex weights. */
+export function normalizeSplitSizes(sizes: number[], count = sizes.length): number[] {
+  if (sizes.length === count && sizes.every((size) => Number.isFinite(size) && size > 0)) {
+    const total = sizes.reduce((a, b) => a + b, 0);
+    const normalized = sizes.map((size) => (size / total) * 100);
+    if (normalized.every((size) => size > 0)) return normalized;
+  }
+  return Array.from({ length: count }, () => 100 / count);
+}
+
 /**
  * Remove the target leaf. Returns the new tree, or null when the whole tree is
  * empty. Splits left with a single child collapse into that child; freed size
@@ -117,20 +127,46 @@ export function removeLeaf(node: PaneNode, targetId: string): PaneNode | null {
   if (children.length === 0) return null;
   if (children.length === 1) return children[0];
 
-  const total = sizes.reduce((a, b) => a + b, 0);
-  const normalized =
-    total > 0 ? sizes.map((s) => (s / total) * 100) : children.map(() => 100 / children.length);
-  return { ...node, children, sizes: normalized };
+  return { ...node, children, sizes: normalizeSplitSizes(sizes) };
+}
+
+/** The two neighboring panes own this much of the split together. Repeated
+ * splits can leave them with less than 8% of the whole layout. */
+export function dividerRange(sizes: number[], index: number) {
+  const first = sizes[index];
+  const second = sizes[index + 1];
+  const pair = first + second;
+  // Don't make a pane jump when a drag starts below the usual minimum.
+  const min = Math.min(pair * 0.08, first, second);
+  return { pair, min, max: pair - min };
+}
+
+export function resizePair(sizes: number[], index: number, first: number): number[] {
+  if (index < 0 || index + 1 >= sizes.length || !Number.isFinite(first)) return sizes;
+  const { pair, min, max } = dividerRange(sizes, index);
+  const clamped = Math.min(max, Math.max(min, first));
+  if (clamped === sizes[index]) return sizes;
+  const next = [...sizes];
+  next[index] = clamped;
+  next[index + 1] = pair - clamped;
+  return next;
 }
 
 /** Replace the sizes array of the split with the given id. */
 export function setSplitSizes(node: PaneNode, splitId: string, sizes: number[]): PaneNode {
   if (node.kind === "leaf") return node;
-  if (node.id === splitId) return { ...node, sizes };
-  return {
-    ...node,
-    children: node.children.map((child) => setSplitSizes(child, splitId, sizes)),
-  };
+  if (node.id === splitId) {
+    // The tree might have changed while the pointer was captured.
+    if (
+      sizes.length !== node.children.length ||
+      sizes.some((size) => !Number.isFinite(size) || size <= 0) ||
+      sizes.every((size, i) => size === node.sizes[i])
+    )
+      return node;
+    return { ...node, sizes };
+  }
+  const children = node.children.map((child) => setSplitSizes(child, splitId, sizes));
+  return children.every((child, i) => child === node.children[i]) ? node : { ...node, children };
 }
 
 /** Reassign which session a leaf hosts (used when moving/swapping panes). */

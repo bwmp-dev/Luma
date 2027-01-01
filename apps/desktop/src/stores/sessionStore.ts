@@ -1462,12 +1462,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     for (const snapTab of snapshot.tabs) {
       const root = buildRestoredNode(snapTab.root, newSessions, launches);
-      const firstLeaf = collectLeaves(root)[0];
-      if (!firstLeaf) continue;
+      const leaves = collectLeaves(root);
+      const selected = leaves[snapTab.activePaneIndex ?? 0] ?? leaves[0];
+      if (!selected) continue;
       newTabs.push({
         id: crypto.randomUUID(),
         root,
-        activePaneId: firstLeaf.id,
+        activePaneId: selected.id,
       });
     }
     if (newTabs.length === 0) return;
