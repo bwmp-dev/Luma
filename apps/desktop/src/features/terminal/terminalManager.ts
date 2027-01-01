@@ -1,16 +1,8 @@
-import {
-  Terminal,
-  type IBufferCell,
-  type IDecoration,
-  type IMarker,
-  type ITheme,
-} from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import { SearchAddon } from "@xterm/addon-search";
-import { WebLinksAddon } from "@xterm/addon-web-links";
+import type { Terminal, IBufferCell, IDecoration, IMarker, ITheme } from "@xterm/xterm";
+import type { FitAddon } from "@xterm/addon-fit";
+import type { SearchAddon } from "@xterm/addon-search";
 import { readText } from "@tauri-apps/plugin-clipboard-manager";
 import { openTerminalLink } from "./terminalLinks";
-import "@xterm/xterm/css/xterm.css";
 
 import {
   cellSpan,
@@ -1149,6 +1141,10 @@ async function spawnBackend(sessionId: string): Promise<ManagedSpawnResult> {
   return result;
 }
 
+type Runtime = typeof import("./terminalRuntime");
+let runtime: Runtime | undefined;
+const loading = new Map<string, symbol>();
+
 export const terminalManager = {
   configure(partial: Partial<ManagerConfig>): void {
     const previous = config;
@@ -1383,6 +1379,19 @@ export const terminalManager = {
     descriptor: SpawnDescriptor,
     callbacks: SessionCallbacks,
   ): Promise<ManagedSpawnResult> {
+    // A cold import can outlive its tab. A later attempt with the same
+    // ID also owns a distinct token, so an abandoned one never spawns.
+    if (!runtime) {
+      const token = Symbol();
+      loading.set(sessionId, token);
+      try {
+        runtime = await import("./terminalRuntime");
+        if (loading.get(sessionId) !== token) throw new Error(SPAWN_ABANDONED);
+      } finally {
+        if (loading.get(sessionId) === token) loading.delete(sessionId);
+      }
+    }
+    const { Terminal, FitAddon, SearchAddon, WebLinksAddon } = runtime;
     // Resolve the configured default shell for local sessions launched without
     // an explicit ref (the + button / Ctrl+Shift+T).
     const resolved: SpawnDescriptor =
@@ -1937,6 +1946,7 @@ export const terminalManager = {
    */
   createDisplaySession(
     sessionId: string,
+    { Terminal, FitAddon, SearchAddon, WebLinksAddon }: Runtime,
     options: {
       onInput?: (data: string) => void;
       /** Notified when this display terminal's grid is refit (window resize).
@@ -2206,6 +2216,7 @@ export const terminalManager = {
   },
 
   dispose(sessionId: string): void {
+    loading.delete(sessionId);
     pendingHosts.delete(sessionId);
     const session = sessions.get(sessionId);
     if (!session) return;

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { emitTo } from "@tauri-apps/api/event";
 import { cursorPosition, getCurrentWindow, Window as TauriWindow } from "@tauri-apps/api/window";
 import { Minus, Square, X } from "lucide-react";
+import * as runtime from "./terminalRuntime";
 import { terminalManager } from "./terminalManager";
 import { PaneTreeView } from "./PaneTreeView";
 import { TabIcon } from "./TabBar";
@@ -127,7 +128,7 @@ export function DetachedTerminalWindow() {
       if (next.tab.id !== tabId) return;
       for (const session of next.sessions) {
         displayIds.push(session.id);
-        terminalManager.createDisplaySession(session.id, {
+        terminalManager.createDisplaySession(session.id, runtime, {
           onInput: (data) =>
             void emitTo("main", "detached-terminal-input", {
               sessionId: session.id,

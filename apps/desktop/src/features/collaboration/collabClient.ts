@@ -432,6 +432,7 @@ export async function joinRoom(roomId: string): Promise<void> {
     recipientDeviceId: identity.deviceId,
   });
   const roomKey = await importRoomKey(roomKeyBytes);
+  const runtime = await import("../terminal/terminalRuntime");
   const displaySessionId = `${VIEWER_DISPLAY_PREFIX}${roomId}`;
 
   const room = newRoom({
@@ -451,7 +452,7 @@ export async function joinRoom(roomId: string): Promise<void> {
   viewingRoomId = roomId;
   room.roleByMemberId.set(details.memberId, details.role);
 
-  terminalManager.createDisplaySession(displaySessionId, {
+  terminalManager.createDisplaySession(displaySessionId, runtime, {
     onInput: undefined, // read-only until control is granted (see applyControlLease)
   });
 
