@@ -78,8 +78,12 @@ export type TransferEntryOutcome = {
  * it is rendered in an expandable list — the count below it stays exact. */
 const MAX_ENTRY_OUTCOMES = 500;
 const MAX_FINISHED_TRANSFERS = 128;
+const MAX_CONCURRENT_TRANSFERS = 4;
 
 export type TransferRecord = {
+  /** Local queue phase before a backend handle or first event arrives. */
+  phase?: "queued" | "starting";
+  cancelRequested?: boolean;
   transferId: string;
   kind: TransferKind;
   name: string;
@@ -270,7 +274,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
   function forgetTransferRecords(records: TransferRecord[]) {
     const transferIds = records
       .map((record) => record.transferId)
-      .filter((transferId) => !transferId.startsWith("failed-"));
+      .filter((transferId) => !transferId.startsWith("pending-"));
     if (transferIds.length > 0) {
       void sftpForgetTransfers(transferIds).catch(() => {});
     }
@@ -281,10 +285,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
     const removeCount = finished.length - MAX_FINISHED_TRANSFERS;
     if (removeCount <= 0) return;
 
-    // An event can finish before its invoke returns. Keep that metadata-less
-    // stub until registerTransfer merges it, or it would be recreated as running.
-    const removed = finished.filter((transfer) => transfer.name !== "").slice(0, removeCount);
-    if (removed.length === 0) return;
+    const removed = finished.slice(0, removeCount);
     const removedIds = new Set(removed.map((transfer) => transfer.transferId));
     set((state) => ({
       transfers: state.transfers.filter((transfer) => !removedIds.has(transfer.transferId)),
@@ -293,7 +294,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
   }
 
   /**
-   * Apply a streamed progress event to the matching (or a stub) record.
+   * Apply a streamed progress event to the matching active record.
    *
    * Single-file jobs emit only the original five fields (progressKind absent)
    * and are handled exactly as before. Directory jobs additionally emit:
@@ -303,6 +304,8 @@ export const useSftpStore = create<SftpState>((set, get) => {
    *    WITHOUT touching the row's running state or byte counters.
    */
   function applyProgress(progress: TransferProgress) {
+    const current = get().transfers.find((row) => row.transferId === progress.transferId);
+    if (!current || current.phase || isTerminal(current.state)) return;
     // Per-entry outcomes are collected into the row's detail list; they never
     // move the aggregate progress or flip the job's own state.
     if (progress.progressKind === "entry") {
@@ -336,10 +339,10 @@ export const useSftpStore = create<SftpState>((set, get) => {
 
     set((state) => {
       const now = Date.now();
-      let found = false;
+
       const transfers = state.transfers.map((record) => {
         if (record.transferId !== progress.transferId) return record;
-        found = true;
+
         // Directory rows track overall bytes (from the aggregate snapshot or an
         // "aggregate" event); single-file rows track the file's own bytes. An
         // "aggregate" event carries no snapshot object, so fold its byte totals
@@ -365,6 +368,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
               ? aggregate.totalBytes
               : (progress.total ?? record.total);
         const prevBytes = overallBytes(record);
+        if (progress.state === "running" && nextBytes < prevBytes) return record;
         const elapsed = (now - record.lastTickAt) / 1000;
         const delta = nextBytes - prevBytes;
         const rate = elapsed > 0 && delta > 0 ? delta / elapsed : record.rate;
@@ -383,138 +387,27 @@ export const useSftpStore = create<SftpState>((set, get) => {
           rate,
         };
       });
-      if (!found) {
-        // Progress arrived before the invoke resolved: create a stub whose
-        // metadata is filled in by registerTransfer once the id is known.
-        const aggregate = progress.aggregate ?? null;
-        const stub: TransferRecord = {
-          transferId: progress.transferId,
-          kind: "up",
-          name: "",
-          sourcePath: "",
-          destPath: "",
-          sourceSessionId: null,
-          destSessionId: null,
-          isDirectory: isDirEvent,
-          targetDir: "",
-          transferred: aggregate ? aggregate.bytesDone : progress.transferred,
-          total: aggregate ? aggregate.totalBytes : progress.total,
-          state: progress.state,
-          errorMessage: progress.errorMessage,
-          aggregate,
-          entries: [],
-          skippedOutcomes: 0,
-          failedOutcomes: 0,
-          resumedFrom: progress.resumedFrom ?? null,
-          startedAt: now,
-          lastTickAt: now,
-          lastTickBytes: aggregate ? aggregate.bytesDone : progress.transferred,
-          rate: 0,
-        };
-        return { transfers: [...transfers, stub] };
-      }
       return { transfers };
     });
     if (isTerminal(progress.state)) {
       const record = get().transfers.find((t) => t.transferId === progress.transferId);
       if (record && record.targetDir) invalidateTarget(record);
       pruneFinishedHistory();
+      pump();
     }
-  }
-
-  /** Merge full metadata into a record once the transferId is known. `meta`
-   * never overwrites the streamed progress fields a stub may already hold. */
-  function registerTransfer(transferId: string, meta: TransferMeta) {
-    set((state) => {
-      const existing = state.transfers.find((t) => t.transferId === transferId);
-      if (existing) {
-        return {
-          transfers: state.transfers.map((record) =>
-            record.transferId === transferId
-              ? {
-                  ...record,
-                  ...meta,
-                  transferId,
-                  // A stub already flagged as a directory (progressKind seen)
-                  // stays one even if meta's inference disagrees.
-                  isDirectory: record.isDirectory || meta.isDirectory,
-                }
-              : record,
-          ),
-        };
-      }
-      const now = Date.now();
-      const record: TransferRecord = {
-        transferId,
-        ...meta,
-        transferred: 0,
-        total: null,
-        state: "running",
-        errorMessage: null,
-        aggregate: null,
-        entries: [],
-        skippedOutcomes: 0,
-        failedOutcomes: 0,
-        resumedFrom: null,
-        startedAt: now,
-        lastTickAt: now,
-        lastTickBytes: 0,
-        rate: 0,
-      };
-      return { transfers: [...state.transfers, record] };
-    });
-    const record = get().transfers.find((t) => t.transferId === transferId);
-    if (record && isTerminal(record.state) && record.targetDir) {
-      invalidateTarget(record);
-    }
-    if (record && isTerminal(record.state)) pruneFinishedHistory();
-  }
-
-  /** Add a synthetic failed row when the invoke itself rejects (pre-start).
-   * These rows have no backend transfer, so retry re-runs the whole job. */
-  function addFailedRecord(meta: TransferMeta, message: string) {
-    const now = Date.now();
-    set((state) => ({
-      transfers: [
-        ...state.transfers,
-        {
-          transferId: `failed-${now}-${Math.random().toString(36).slice(2)}`,
-          ...meta,
-          transferred: 0,
-          total: null,
-          state: "failed",
-          errorMessage: message,
-          aggregate: null,
-          entries: [],
-          skippedOutcomes: 0,
-          failedOutcomes: 0,
-          resumedFrom: null,
-          startedAt: now,
-          lastTickAt: now,
-          lastTickBytes: 0,
-          rate: 0,
-        },
-      ],
-    }));
-    pruneFinishedHistory();
   }
 
   /** Dispatch to the invoke matching the endpoint pair. */
-  function invokeTransfer(meta: TransferMeta) {
+  function invokeTransfer(meta: TransferMeta, onProgress: (progress: TransferProgress) => void) {
     if (meta.kind === "up") {
-      return sftpUpload(
-        meta.destSessionId as string,
-        meta.sourcePath,
-        meta.destPath,
-        applyProgress,
-      );
+      return sftpUpload(meta.destSessionId as string, meta.sourcePath, meta.destPath, onProgress);
     }
     if (meta.kind === "down") {
       return sftpDownload(
         meta.sourceSessionId as string,
         meta.sourcePath,
         meta.destPath,
-        applyProgress,
+        onProgress,
       );
     }
     return sftpCopy(
@@ -522,67 +415,8 @@ export const useSftpStore = create<SftpState>((set, get) => {
       meta.sourcePath,
       meta.destSessionId as string,
       meta.destPath,
-      applyProgress,
+      onProgress,
     );
-  }
-
-  async function startTransfer(meta: TransferMeta) {
-    try {
-      const handle = await invokeTransfer(meta);
-      registerTransfer(handle.transferId, meta);
-    } catch (error) {
-      const { message } = parseLumaError(error);
-      addFailedRecord(meta, message);
-    }
-  }
-
-  /** Rebind a queue row to the NEW transferId returned by sftp_retry, resetting
-   * its progress. Merges into any stub the retry's early progress created. */
-  function rebindRetry(oldId: string, newId: string, meta: TransferMeta) {
-    set((state) => {
-      const now = Date.now();
-      const stub = state.transfers.find((t) => t.transferId === newId);
-      if (stub) {
-        return {
-          transfers: state.transfers
-            .filter((t) => t.transferId !== oldId)
-            .map((record) =>
-              record.transferId === newId
-                ? {
-                    ...record,
-                    ...meta,
-                    transferId: newId,
-                    isDirectory: record.isDirectory || meta.isDirectory,
-                  }
-                : record,
-            ),
-        };
-      }
-      return {
-        transfers: state.transfers.map((record) =>
-          record.transferId === oldId
-            ? {
-                ...record,
-                ...meta,
-                transferId: newId,
-                transferred: 0,
-                total: null,
-                state: "running" as TransferState,
-                errorMessage: null,
-                aggregate: null,
-                entries: [],
-                skippedOutcomes: 0,
-                failedOutcomes: 0,
-                resumedFrom: null,
-                startedAt: now,
-                lastTickAt: now,
-                lastTickBytes: 0,
-                rate: 0,
-              }
-            : record,
-        ),
-      };
-    });
   }
 
   /** The metadata needed to re-run or retry an existing row. */
@@ -599,24 +433,119 @@ export const useSftpStore = create<SftpState>((set, get) => {
     };
   }
 
-  /** Retry an existing (backend-known) transfer via sftp_retry. Keeps the row
-   * on failure with the returned error message. */
-  async function retryExisting(record: TransferRecord) {
-    const meta = metaOf(record);
-    try {
-      const handle = await sftpRetry(record.transferId, applyProgress);
-      rebindRetry(record.transferId, handle.transferId, meta);
-    } catch (error) {
-      const { message } = parseLumaError(error);
-      set((state) => ({
-        transfers: state.transfers.map((t) =>
-          t.transferId === record.transferId
-            ? { ...t, state: "failed" as TransferState, errorMessage: message }
-            : t,
-        ),
-      }));
-      pruneFinishedHistory();
+  function queued(
+    meta: TransferMeta,
+    transferId = "pending-" + crypto.randomUUID(),
+  ): TransferRecord {
+    return {
+      ...meta,
+      transferId,
+      state: "running",
+      phase: "queued",
+      transferred: 0,
+      total: null,
+      errorMessage: null,
+      aggregate: null,
+      entries: [],
+      skippedOutcomes: 0,
+      failedOutcomes: 0,
+      resumedFrom: null,
+      startedAt: 0,
+      lastTickAt: 0,
+      lastTickBytes: 0,
+      rate: 0,
+    };
+  }
+
+  // Include queued destinations so a later batch cannot overwrite a file
+  // another worker is still copying. Remote paths are scoped to a session.
+  function reserve(rows: TransferRecord[]) {
+    const key = (row: TransferRecord) => JSON.stringify([row.destSessionId, row.destPath]);
+    const taken = new Set(
+      get()
+        .transfers.filter((row) => row.state === "running")
+        .map(key),
+    );
+    for (const row of rows) {
+      const dest = key(row);
+      if (taken.has(dest)) {
+        row.state = "failed";
+        row.phase = undefined;
+        row.errorMessage = "A transfer to this destination is already queued or running.";
+      } else taken.add(dest);
     }
+  }
+
+  function updateRow(id: string, changes: Partial<TransferRecord>) {
+    set((state) => ({
+      transfers: state.transfers.map((row) =>
+        row.transferId === id ? { ...row, ...changes } : row,
+      ),
+    }));
+  }
+
+  function requestCancel(id: string) {
+    updateRow(id, { cancelRequested: true });
+    void sftpCancel(id).catch(() => updateRow(id, { cancelRequested: false }));
+  }
+
+  // The channel can deliver progress before the invoke returns. Bind once,
+  // including for an entry event, and never recreate a cleared or cancelled row.
+  async function dispatch(row: TransferRecord) {
+    const id = row.transferId;
+    let bound: string | undefined;
+    function bind(next: string) {
+      if (bound) return bound === next;
+      bound = next;
+      const current = get().transfers.find((t) => t.transferId === id);
+      if (!current || current.phase !== "starting") {
+        void sftpCancel(next).catch(() => {});
+        return false;
+      }
+      updateRow(id, { transferId: next, phase: undefined });
+      if (current.cancelRequested) requestCancel(next);
+      return true;
+    }
+    const progress = (event: TransferProgress) => {
+      if (bind(event.transferId)) applyProgress(event);
+    };
+    try {
+      const handle = await (id.startsWith("pending-")
+        ? invokeTransfer(row, progress)
+        : sftpRetry(id, progress));
+      bind(handle.transferId);
+    } catch (error) {
+      if (bound || !get().transfers.some((t) => t.transferId === id && t.phase === "starting"))
+        return;
+      updateRow(id, {
+        phase: undefined,
+        state: "failed",
+        errorMessage: parseLumaError(error).message,
+      });
+      pruneFinishedHistory();
+      pump();
+    }
+  }
+
+  // A resolved invoke only acknowledges dispatch. Keep the slot occupied
+  // until the job actually finishes, fails or its session closes.
+  function pump() {
+    const rows = get().transfers;
+    let slots = MAX_CONCURRENT_TRANSFERS;
+    for (const row of rows) if (row.state === "running" && row.phase !== "queued") slots--;
+    if (slots <= 0) return;
+    const start: TransferRecord[] = [];
+    const now = Date.now();
+    const transfers = rows.map((row) => {
+      if (row.phase !== "queued" || slots <= 0) return row;
+      slots--;
+      const next: TransferRecord = { ...row, phase: "starting", startedAt: now, lastTickAt: now };
+      start.push(next);
+      return next;
+    });
+    if (!start.length) return;
+    set({ transfers });
+    for (const row of start) void dispatch(row);
   }
 
   /** Detach a pane from its endpoint, returning the session that is now unused
@@ -638,7 +567,7 @@ export const useSftpStore = create<SftpState>((set, get) => {
     set((state) => ({
       transfers: state.transfers.map((record) =>
         touchesSession(record, sessionId) && record.state === "running"
-          ? { ...record, state: "cancelled" as TransferState }
+          ? { ...record, phase: undefined, state: "cancelled" as TransferState }
           : record,
       ),
       // Files copied from this session can no longer be read, so drop them
@@ -648,6 +577,8 @@ export const useSftpStore = create<SftpState>((set, get) => {
           ? null
           : state.clipboard,
     }));
+    pruneFinishedHistory();
+    pump();
     await sftpDisconnect(sessionId).catch(() => {});
     set((state) => {
       const sessions = { ...state.sessions };
@@ -791,8 +722,8 @@ export const useSftpStore = create<SftpState>((set, get) => {
       const kind: TransferKind =
         source.kind === "local" ? "up" : dest.kind === "local" ? "down" : "copy";
       // Files AND directories are accepted; the backend recurses directories.
-      for (const file of files) {
-        void startTransfer({
+      const batch = files.map((file) =>
+        queued({
           kind,
           name: file.name,
           sourcePath: file.path,
@@ -804,8 +735,12 @@ export const useSftpStore = create<SftpState>((set, get) => {
           destSessionId,
           targetDir: destDir,
           isDirectory: file.kind === "dir",
-        });
-      }
+        }),
+      );
+      reserve(batch);
+      set((state) => ({ transfers: [...state.transfers, ...batch] }));
+      pruneFinishedHistory();
+      pump();
     },
 
     copyToClipboard: (source, files, sourceDir) => {
@@ -879,23 +814,28 @@ export const useSftpStore = create<SftpState>((set, get) => {
     },
 
     cancelTransfer: (transferId) => {
-      void sftpCancel(transferId).catch(() => {});
+      const row = get().transfers.find((t) => t.transferId === transferId);
+      if (!row) {
+        void sftpCancel(transferId).catch(() => {});
+        return;
+      }
+      if (row.state !== "running" || row.cancelRequested) return;
+      if (row.phase === "queued") {
+        updateRow(transferId, { phase: undefined, state: "cancelled" });
+        pruneFinishedHistory();
+      } else if (row.phase === "starting") updateRow(transferId, { cancelRequested: true });
+      else requestCancel(transferId);
     },
 
     retryTransfer: (transferId) => {
       const record = get().transfers.find((t) => t.transferId === transferId);
-      if (!record) return;
-      // Rows from a pre-start invoke rejection have no backend transfer, so the
-      // whole job is re-run. Rows the backend knows retry only their failed /
-      // incomplete entries via sftp_retry (which mints a new transferId).
-      if (transferId.startsWith("failed-")) {
-        set((state) => ({
-          transfers: state.transfers.filter((t) => t.transferId !== transferId),
-        }));
-        void startTransfer(metaOf(record));
-        return;
-      }
-      void retryExisting(record);
+      if (!record || (record.state !== "failed" && record.state !== "cancelled")) return;
+      const replacement = queued(metaOf(record), transferId);
+      reserve([replacement]);
+      set((state) => ({
+        transfers: [...state.transfers.filter((row) => row !== record), replacement],
+      }));
+      pump();
     },
 
     clearFinished: () => {
