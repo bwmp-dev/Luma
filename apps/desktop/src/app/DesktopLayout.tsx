@@ -12,7 +12,7 @@ import { McpApprovalDialog } from "../features/mcp/McpApprovalDialog";
 import { ShareWithAgentDialog } from "../features/mcp/ShareWithAgentDialog";
 import { AnalyticsConsentDialog } from "../features/privacy/AnalyticsConsentDialog";
 import { CommandPalette } from "../features/palette/CommandPalette";
-import { SerialConnectDialog } from "../features/terminal/SerialConnectDialog";
+import { deferredDialog } from "../components/deferredDialog";
 import { CollaborationDialog } from "../features/collaboration/CollaborationDialog";
 import { CollaborationViewer } from "../features/collaboration/CollaborationViewer";
 import { WebPreviewDialog } from "../features/webPreview/WebPreviewDialog";
@@ -31,6 +31,11 @@ import { VoiceComposerDialog } from "../features/voiceComposer/VoiceComposerDial
 const named = <T extends string>(loader: () => Promise<Record<T, ComponentType>>, name: T) =>
   lazy(() => loader().then((m) => ({ default: m[name] })));
 
+// Load serial setup on first use, then keep line settings between scans.
+const SerialConnectDialog = deferredDialog(
+  () => import("../features/terminal/SerialConnectDialog").then((m) => m.SerialConnectDialog),
+  { title: "Serial terminal", keepMounted: true },
+);
 const KeychainScreen = named(() => import("../features/keychain/KeychainScreen"), "KeychainScreen");
 const SftpScreen = named(() => import("../features/sftp/SftpScreen"), "SftpScreen");
 const KnownHostsScreen = named(
@@ -59,6 +64,8 @@ function ScreenFallback() {
 
 export function DesktopLayout() {
   const mainView = useUiStore((s) => s.mainView);
+  const serialOpen = useUiStore((s) => s.serialConnectOpen);
+  const closeSerial = useUiStore((s) => s.closeSerialConnect);
   const navOpen = useUiStore((s) => s.navOpen);
   const collabOpen = useUiStore((s) => s.collabOpen);
   const closeCollab = useUiStore((s) => s.closeCollab);
@@ -133,7 +140,7 @@ export function DesktopLayout() {
       </div>
       <CommandPalette />
       <CollaborationDialog open={collabOpen} onOpenChange={(o) => !o && closeCollab()} />
-      <SerialConnectDialog />
+      <SerialConnectDialog open={serialOpen} onOpenChange={(open) => !open && closeSerial()} />
       <WebPreviewDialog
         open={webPreviewHostId !== null}
         onOpenChange={(o) => !o && closeWebPreview()}
